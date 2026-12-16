@@ -11,7 +11,7 @@
     :root {
       color-scheme: dark;
       --bg: #0d0d0d;
-      --surface: rgba(24, 24, 27, 0.86);
+      --surface: rgba(24, 24, 27, 0.88);
       --border: rgba(255, 255, 255, 0.12);
       --text: #f4f4f5;
       --muted: #a1a1aa;
@@ -76,7 +76,7 @@
       -webkit-backdrop-filter: blur(12px);
       max-width: calc(100dvw - 24px);
       overflow-x: auto;
-      z-index: 10;
+      z-index: 20;
     }
 
     .hud-actions {
@@ -86,7 +86,7 @@
     }
     .hud-actions[hidden] { display: none; }
 
-    .hud button {
+    .hud button, .keybar button {
       min-width: var(--btn-size);
       height: var(--btn-size);
       padding: 0 10px;
@@ -100,15 +100,25 @@
       justify-content: center;
       gap: 6px;
       cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
       transition: background 120ms ease, color 120ms ease;
     }
-    .hud button:hover { background: rgba(255, 255, 255, 0.1); }
-    .hud button:active { background: rgba(255, 255, 255, 0.18); }
-    .hud button[aria-pressed="true"] {
-      background: rgba(56, 189, 248, 0.22);
+    .hud button:hover, .keybar button:hover { background: rgba(255, 255, 255, 0.1); }
+    .hud button:active, .keybar button:active { background: rgba(255, 255, 255, 0.18); }
+    .hud button[aria-pressed="true"], .keybar button[aria-pressed="true"] {
+      background: rgba(56, 189, 248, 0.24);
       color: var(--accent);
     }
-    .hud button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hud button:focus-visible, .keybar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .stats {
+      font: 500 0.75rem/1 ui-monospace, SFMono-Regular, monospace;
+      color: var(--muted);
+      padding: 0 6px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
 
     .dot {
       width: 9px;
@@ -119,6 +129,27 @@
     }
     .dot[data-state="connected"] { background: var(--ok); }
     .dot[data-state="error"] { background: var(--err); }
+
+    /* Special keys bar anchored at top-left so Android's bottom keyboard never covers it */
+    .keybar {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + var(--btn-size) + 14px);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: var(--gap);
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      max-width: calc(100dvw - 24px);
+      overflow-x: auto;
+      z-index: 20;
+    }
+    .keybar[hidden] { display: none; }
 
     #status {
       position: fixed;
@@ -136,23 +167,29 @@
       font: 500 0.875rem/1 system-ui, -apple-system, sans-serif;
       cursor: pointer;
       white-space: nowrap;
-      z-index: 10;
+      z-index: 15;
     }
     #status[hidden] { display: none; }
     #status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-    /* Off-screen input used to open Android's soft keyboard */
+    /* On-screen invisible input so Android Chrome opens the soft keyboard in both portrait & landscape */
     #kbd {
       position: fixed;
-      opacity: 0;
-      pointer-events: none;
+      top: 0;
+      left: 0;
       width: 1px;
       height: 1px;
-      left: -9999px;
+      padding: 0;
+      border: 0;
+      opacity: 0;
+      font-size: 16px;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .hud button { transition: none; }
+      .hud button, .keybar button { transition: none; }
     }
   </style>
 </head>
@@ -161,11 +198,14 @@
 
   <nav class="hud" aria-label="Session controls">
     <div id="hud-actions" class="hud-actions" hidden>
+      <span id="stats" class="stats" aria-live="off"></span>
       <button id="btn-mode" type="button" aria-label="Touch cursor mode" title="Switch touch mode">Trackpad</button>
       <button id="btn-zout" type="button" aria-label="Zoom out" title="Zoom out">−</button>
       <button id="btn-zreset" type="button" aria-label="Reset zoom" title="Reset zoom">100%</button>
       <button id="btn-zin" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-      <button id="btn-kbd" type="button" aria-label="Toggle keyboard" title="Keyboard">⌨</button>
+      <button id="btn-kbd" type="button" aria-label="Open keyboard" title="Keyboard">⌨</button>
+      <button id="btn-keys" type="button" aria-pressed="false" aria-label="Toggle special keys bar" title="Special keys">Keys</button>
+      <button id="btn-paste" type="button" aria-label="Paste from clipboard" title="Paste clipboard">Paste</button>
       <button id="btn-rclick" type="button" aria-pressed="false" aria-label="Right-click mode" title="Right-click next tap">R-Click</button>
       <button id="btn-fs" type="button" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
       <button id="btn-reconnect" type="button" aria-label="Reconnect" title="Reconnect">↻</button>
@@ -176,6 +216,20 @@
     </button>
   </nav>
 
+  <div id="keybar" class="keybar" role="toolbar" aria-label="Special keys" hidden>
+    <button type="button" data-mod="ControlLeft" aria-pressed="false">Ctrl</button>
+    <button type="button" data-mod="AltLeft" aria-pressed="false">Alt</button>
+    <button type="button" data-mod="MetaLeft" aria-pressed="false">Super</button>
+    <button type="button" data-key="Escape">Esc</button>
+    <button type="button" data-key="Tab">Tab</button>
+    <button type="button" data-key="ArrowLeft" aria-label="Left">←</button>
+    <button type="button" data-key="ArrowUp" aria-label="Up">↑</button>
+    <button type="button" data-key="ArrowDown" aria-label="Down">↓</button>
+    <button type="button" data-key="ArrowRight" aria-label="Right">→</button>
+    <button type="button" data-key="Delete">Del</button>
+    <button id="btn-close-keys" type="button" aria-label="Close keyboard and keys">✕</button>
+  </div>
+
   <button id="status" type="button" role="status" aria-live="polite">Connecting…</button>
   <input id="kbd" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" />
 
@@ -183,13 +237,17 @@
     const video = document.getElementById("screen");
     const statusEl = document.getElementById("status");
     const dotEl = document.getElementById("dot");
+    const statsEl = document.getElementById("stats");
     const hudActions = document.getElementById("hud-actions");
+    const keybar = document.getElementById("keybar");
     const btnMenu = document.getElementById("btn-menu");
     const btnMode = document.getElementById("btn-mode");
     const btnZout = document.getElementById("btn-zout");
     const btnZreset = document.getElementById("btn-zreset");
     const btnZin = document.getElementById("btn-zin");
     const btnKbd = document.getElementById("btn-kbd");
+    const btnKeys = document.getElementById("btn-keys");
+    const btnPaste = document.getElementById("btn-paste");
     const btnRclick = document.getElementById("btn-rclick");
     const btnFs = document.getElementById("btn-fs");
     const btnReconnect = document.getElementById("btn-reconnect");
@@ -198,9 +256,11 @@
     let pc = null;
     let dc = null;
     let rightClickNext = false;
+    let statsTimer = null;
     const heldKeys = new Set();
+    const stickyMods = new Set();
 
-    // Touch cursor modes: "trackpad" (relative move + tap click), "point" (direct move + tap click), "drag" (hold-and-drag)
+    // Touch cursor modes: "trackpad" (relative move + tap/double-tap-drag), "point" (direct move + tap), "drag" (hold-and-drag)
     const MODES = [
       { id: "trackpad", label: "Trackpad" },
       { id: "point", label: "Point" },
@@ -235,15 +295,61 @@
     };
     window.addEventListener("resize", applyTransform);
 
+    // When Android's soft keyboard opens, fit the body to visualViewport so the screen shifts above the keyboard.
+    if (window.visualViewport) {
+      const syncViewport = () => {
+        document.body.style.height = `${window.visualViewport.height}px`;
+        applyTransform();
+      };
+      window.visualViewport.addEventListener("resize", syncViewport);
+    }
+
     const setStatus = (msg, state) => {
       statusEl.textContent = msg;
       statusEl.hidden = !msg;
       if (state) dotEl.dataset.state = state;
     };
 
+    const stopStats = () => {
+      if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+      statsEl.textContent = "";
+    };
+
+    const startStats = () => {
+      stopStats();
+      const poll = async () => {
+        if (!pc || hudActions.hidden) return;
+        try {
+          const report = await pc.getStats();
+          let rtt = null;
+          let fps = null;
+          for (const s of report.values()) {
+            if (s.type === "candidate-pair" && s.state === "succeeded" && s.currentRoundTripTime != null) {
+              rtt = Math.round(s.currentRoundTripTime * 1000);
+            }
+            if (s.type === "inbound-rtp" && s.kind === "video" && s.framesPerSecond != null) {
+              fps = Math.round(s.framesPerSecond);
+            }
+          }
+          const parts = [];
+          if (rtt != null) parts.push(`${rtt}ms`);
+          if (fps != null) parts.push(`${fps}fps`);
+          statsEl.textContent = parts.join(" · ");
+        } catch {}
+      };
+      poll();
+      statsTimer = setInterval(poll, 1000);
+    };
+
     const setMenuOpen = (open) => {
       hudActions.hidden = !open;
       btnMenu.setAttribute("aria-expanded", String(open));
+      if (open) startStats(); else stopStats();
+    };
+
+    const setKeybarOpen = (open) => {
+      keybar.hidden = !open;
+      btnKeys.setAttribute("aria-pressed", String(open));
     };
 
     const send = (obj) => { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); };
@@ -252,6 +358,15 @@
       const r = video.getBoundingClientRect();
       if (!r.width || !r.height) return null;
       return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+    };
+
+    const releaseStickyMods = () => {
+      for (const mod of stickyMods) {
+        send({ t: "k", code: mod, down: false });
+        const btn = keybar.querySelector(`[data-mod="${mod}"]`);
+        if (btn) btn.setAttribute("aria-pressed", "false");
+      }
+      stickyMods.clear();
     };
 
     // --- HUD controls ---
@@ -264,6 +379,7 @@
     btnZin.addEventListener("click", () => setZoom(zoom + 0.5));
     btnZout.addEventListener("click", () => setZoom(zoom - 0.5));
     btnZreset.addEventListener("click", () => setZoom(1));
+    btnKeys.addEventListener("click", () => setKeybarOpen(keybar.hidden));
     btnReconnect.addEventListener("click", () => { setMenuOpen(false); start(); });
     btnRclick.addEventListener("click", () => {
       rightClickNext = !rightClickNext;
@@ -275,23 +391,82 @@
       setMenuOpen(false);
     });
     btnKbd.addEventListener("click", () => {
-      kbdInput.focus();
+      kbdInput.value = " ";
+      kbdInput.focus({ preventScroll: true });
+      kbdInput.setSelectionRange(1, 1);
+      setKeybarOpen(true);
       setMenuOpen(false);
+    });
+    btnPaste.addEventListener("click", async () => {
+      setMenuOpen(false);
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) typeText(text);
+      } catch {
+        setStatus("Clipboard permission denied", null);
+        setTimeout(() => { if (pc?.connectionState === "connected") setStatus("", "connected"); }, 2000);
+      }
+    });
+
+    // --- Special keys bar ---
+    keybar.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      if (btn.id === "btn-close-keys") {
+        kbdInput.blur();
+        setKeybarOpen(false);
+        releaseStickyMods();
+        return;
+      }
+      const mod = btn.dataset.mod;
+      if (mod) {
+        if (stickyMods.has(mod)) {
+          stickyMods.delete(mod);
+          send({ t: "k", code: mod, down: false });
+          btn.setAttribute("aria-pressed", "false");
+        } else {
+          stickyMods.add(mod);
+          send({ t: "k", code: mod, down: true });
+          btn.setAttribute("aria-pressed", "true");
+        }
+        return;
+      }
+      const key = btn.dataset.key;
+      if (key) {
+        tapKey(key);
+        releaseStickyMods();
+      }
     });
 
     // --- Pointer & Touch input ---
-    // Track active touch pointers for pinch-to-zoom, two-finger pan/scroll, right-click, and touch modes.
     const touches = new Map();
     let twoFingerMoved = false;
     let lastTwoFingerMid = null;
     let lastPinchDist = 0;
     let touchStart = null;
     let lastTouchPos = null;
+    let lastTapUpTime = 0;
+    let trackpadDragging = false;
     let pendingMove = null;
 
-    const queueMove = (x, y) => {
+    const autoPanForCursor = () => {
+      if (zoom <= 1) return;
+      const r = video.getBoundingClientRect();
+      const sx = r.left + cursorX * r.width;
+      const sy = r.top + cursorY * r.height;
+      const margin = 44;
+      let changed = false;
+      if (sx < margin) { panX += margin - sx; changed = true; }
+      else if (sx > window.innerWidth - margin) { panX -= sx - (window.innerWidth - margin); changed = true; }
+      if (sy < margin) { panY += margin - sy; changed = true; }
+      else if (sy > window.innerHeight - margin) { panY -= sy - (window.innerHeight - margin); changed = true; }
+      if (changed) applyTransform();
+    };
+
+    const queueMove = (x, y, autoPan = false) => {
       cursorX = Math.min(1, Math.max(0, x));
       cursorY = Math.min(1, Math.max(0, y));
+      if (autoPan) autoPanForCursor();
       const first = pendingMove === null;
       pendingMove = { x: cursorX, y: cursorY };
       if (first) requestAnimationFrame(() => { send({ t: "m", ...pendingMove }); pendingMove = null; });
@@ -320,7 +495,8 @@
 
         video.focus();
         video.setPointerCapture(e.pointerId);
-        touchStart = { x: e.clientX, y: e.clientY, time: performance.now(), moved: false };
+        const now = performance.now();
+        touchStart = { x: e.clientX, y: e.clientY, time: now, moved: false };
         lastTouchPos = { x: e.clientX, y: e.clientY };
 
         const mode = currentMode();
@@ -329,9 +505,15 @@
           if (pos) queueMove(pos.x, pos.y);
           return;
         }
-        if (mode === "trackpad") return;
+        if (mode === "trackpad") {
+          // Double-tap & hold starts a drag without switching modes
+          if (now - lastTapUpTime < 280) {
+            trackpadDragging = true;
+            send({ t: "b", btn: 0, down: true });
+          }
+          return;
+        }
 
-        // "drag" mode: press immediately so dragging moves windows / selects text
         const pos = normPos(e);
         if (pos) queueMove(pos.x, pos.y);
         const btn = consumeTouchBtn();
@@ -389,7 +571,7 @@
           if (r.width && r.height) {
             const dx = ((e.clientX - lastTouchPos.x) / r.width) * 1.4;
             const dy = ((e.clientY - lastTouchPos.y) / r.height) * 1.4;
-            queueMove(cursorX + dx, cursorY + dy);
+            queueMove(cursorX + dx, cursorY + dy, true);
           }
           lastTouchPos = { x: e.clientX, y: e.clientY };
           return;
@@ -412,12 +594,22 @@
         }
         if (touches.size > 0) return;
 
+        if (trackpadDragging) {
+          trackpadDragging = false;
+          send({ t: "b", btn: 0, down: false });
+          touchStart = null;
+          lastTouchPos = null;
+          return;
+        }
+
         const mode = currentMode();
         if (mode === "trackpad" || mode === "point") {
-          if (touchStart && !touchStart.moved && performance.now() - touchStart.time < 350) {
+          const now = performance.now();
+          if (touchStart && !touchStart.moved && now - touchStart.time < 350) {
             const btn = consumeTouchBtn();
             send({ t: "b", btn, down: true });
             send({ t: "b", btn, down: false });
+            if (mode === "trackpad" && btn === 0) lastTapUpTime = now;
           }
           touchStart = null;
           lastTouchPos = null;
@@ -445,11 +637,13 @@
     video.addEventListener("blur", () => {
       for (const code of heldKeys) send({ t: "k", code, down: false });
       heldKeys.clear();
+      releaseStickyMods();
     });
 
-    // --- Android soft keyboard bridge ---
+    // --- Android soft keyboard & clipboard typing bridge ---
     const CHAR_MAP = {
-      " ": ["Space", false], "-": ["Minus", false], "_": ["Minus", true],
+      " ": ["Space", false], "\n": ["Enter", false], "\t": ["Tab", false],
+      "-": ["Minus", false], "_": ["Minus", true],
       "=": ["Equal", false], "+": ["Equal", true], "[": ["BracketLeft", false],
       "{": ["BracketLeft", true], "]": ["BracketRight", false], "}": ["BracketRight", true],
       "\\": ["Backslash", false], "|": ["Backslash", true], ";": ["Semicolon", false],
@@ -469,25 +663,42 @@
       if (shift) send({ t: "k", code: "ShiftLeft", down: false });
     };
 
-    kbdInput.addEventListener("keydown", (e) => {
-      if (e.key === "Backspace" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
-        e.preventDefault();
-        tapKey(e.key);
-      }
-    });
-    kbdInput.addEventListener("input", () => {
-      for (const ch of kbdInput.value) {
+    const typeText = (str) => {
+      for (const ch of str) {
+        if (ch === "\r") continue;
         if (ch >= "a" && ch <= "z") tapKey("Key" + ch.toUpperCase(), false);
         else if (ch >= "A" && ch <= "Z") tapKey("Key" + ch, true);
         else if (ch >= "0" && ch <= "9") tapKey("Digit" + ch, false);
         else if (CHAR_MAP[ch]) tapKey(CHAR_MAP[ch][0], CHAR_MAP[ch][1]);
       }
-      kbdInput.value = "";
+      releaseStickyMods();
+    };
+
+    kbdInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Backspace" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
+        e.preventDefault();
+        tapKey(e.key);
+        releaseStickyMods();
+      }
+    });
+    kbdInput.addEventListener("input", () => {
+      // Sentinel space lets Android soft keyboards (Gboard) report Backspace when empty.
+      const val = kbdInput.value;
+      if (val.length === 0) {
+        tapKey("Backspace");
+        releaseStickyMods();
+      } else {
+        typeText(val.startsWith(" ") ? val.slice(1) : val);
+      }
+      kbdInput.value = " ";
+      kbdInput.setSelectionRange(1, 1);
     });
 
     // --- WebRTC session ---
     async function connect() {
       if (pc) pc.close();
+      releaseStickyMods();
       setStatus("Connecting…", "connecting");
 
       pc = new RTCPeerConnection();
