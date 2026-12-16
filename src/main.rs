@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use axum::{
     Router,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::Html,
     routing::{get, post},
 };
@@ -22,6 +22,9 @@ use tracing::{error, info, level_filters::LevelFilter};
 use tracing_subscriber::EnvFilter;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
+const SERVICE_WORKER_JS: &str = include_str!("../web/sw.js");
+const ICON_SVG: &str = include_str!("../web/icon.svg");
 const LISTEN_ADDR: &str = "127.0.0.1:7443";
 
 struct AppState {
@@ -59,6 +62,15 @@ async fn main() -> Result<()> {
 
     let app = Router::new()
         .route("/", get(serve_ui))
+        .route(
+            "/manifest.webmanifest",
+            get(serve_static("application/manifest+json", MANIFEST_JSON)),
+        )
+        .route(
+            "/sw.js",
+            get(serve_static("application/javascript", SERVICE_WORKER_JS)),
+        )
+        .route("/icon.svg", get(serve_static("image/svg+xml", ICON_SVG)))
         .route("/offer", post(handle_offer))
         .with_state(state);
 
@@ -74,6 +86,20 @@ async fn serve_ui(
 ) -> Result<Html<&'static str>, StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     Ok(Html(INDEX_HTML))
+}
+
+type StaticResponse = Result<([(header::HeaderName, &'static str); 1], &'static str), StatusCode>;
+
+fn serve_static(
+    content_type: &'static str,
+    body: &'static str,
+) -> impl Fn(State<Arc<AppState>>, HeaderMap) -> std::future::Ready<StaticResponse> + Clone {
+    move |State(state): State<Arc<AppState>>, headers: HeaderMap| {
+        std::future::ready(
+            verify_tailscale_user(&state.allowed_user, &headers)
+                .map(|()| ([(header::CONTENT_TYPE, content_type)], body)),
+        )
+    }
 }
 
 async fn handle_offer(
