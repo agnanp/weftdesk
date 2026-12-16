@@ -313,6 +313,32 @@
     </form>
   </div>
 
+  <div id="passwd-view" class="login-backdrop" hidden>
+    <form id="passwd-form" class="login-card">
+      <h1>Change Password</h1>
+      <p id="passwd-warn" class="login-error" style="color: var(--warn);" hidden>
+        You are using the default password. Please change it now.
+      </p>
+      <label>
+        Current password
+        <input id="pw-cur" type="password" autocomplete="current-password" required />
+      </label>
+      <label>
+        New username (optional)
+        <input id="pw-user" type="text" autocomplete="username" placeholder="Keep current" />
+      </label>
+      <label>
+        New password
+        <input id="pw-new" type="password" autocomplete="new-password" minlength="4" required />
+      </label>
+      <p id="pw-err" class="login-error" role="alert"></p>
+      <div style="display:flex;gap:8px;">
+        <button id="pw-cancel" type="button" style="flex:1;height:44px;border:1px solid var(--border);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;">Cancel</button>
+        <button id="pw-submit" type="submit" style="flex:1;">Save</button>
+      </div>
+    </form>
+  </div>
+
   <script>
     const video = document.getElementById("screen");
     const statusEl = document.getElementById("status");
@@ -944,30 +970,6 @@
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     boot();
   </script>
-  <div id="passwd-view" class="login-backdrop" hidden>
-    <form id="passwd-form" class="login-card">
-      <h1>Change Password</h1>
-      <p id="passwd-warn" class="login-error" style="color: var(--warn);" hidden>
-        You are using the default password. Please change it now.
-      </p>
-      <label>
-        Current password
-        <input id="pw-cur" type="password" autocomplete="current-password" required />
-      </label>
-      <label>
-        New username (optional)
-        <input id="pw-user" type="text" autocomplete="username" placeholder="Keep current" />
-      </label>
-      <label>
-        New password
-        <input id="pw-new" type="password" autocomplete="new-password" minlength="4" required />
-      </label>
-      <p id="pw-err" class="login-error" role="alert"></p>
-      <div style="display:flex;gap:8px;">
-        <button id="pw-cancel" type="button" style="flex:1;height:44px;border:1px solid var(--border);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;">Cancel</button>
-        <button id="pw-submit" type="submit" style="flex:1;">Save</button>
-      </div>
-    </form>
-  </div>
+
 </body>
 </html>

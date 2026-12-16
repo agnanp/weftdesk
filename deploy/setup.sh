@@ -79,7 +79,8 @@ if [[ -n "$AUTH_PASS" ]]; then
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable --now taildesk.service
+systemctl --user enable taildesk.service
+systemctl --user restart taildesk.service
 
 echo
 echo "TailDesk is running for $ALLOW_USER."
