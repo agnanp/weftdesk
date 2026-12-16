@@ -71,10 +71,21 @@ sed \
   "$ROOT/deploy/taildesk.service" > "$SERVICE_FILE"
 
 if [[ -n "$AUTH_PASS" ]]; then
-  sed -i \
-    -e "s|^#Environment=TAILDESK_USERNAME=.*|Environment=TAILDESK_USERNAME=${AUTH_USER:-$USER}|" \
-    -e "s|^#Environment=TAILDESK_PASSWORD=.*|Environment=TAILDESK_PASSWORD=$AUTH_PASS|" \
-    "$SERVICE_FILE"
+  AUTH_USER="${AUTH_USER:-$USER}" AUTH_PASS="$AUTH_PASS" SERVICE_FILE="$SERVICE_FILE" python3 -c '
+import os
+def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
+with open(os.environ["SERVICE_FILE"], "r+") as f:
+    lines = [l for l in f if not l.startswith(("#Environment=TAILDESK_USERNAME=", "#Environment=TAILDESK_PASSWORD=", "Environment=TAILDESK_USERNAME=", "Environment=TAILDESK_PASSWORD="))]
+    out = []
+    for l in lines:
+        out.append(l)
+        if l.startswith("Environment=TAILDESK_ALLOW_USER="):
+            out.append(f"Environment=\"TAILDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
+            out.append(f"Environment=\"TAILDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+    f.seek(0)
+    f.writelines(out)
+    f.truncate()
+'
   chmod 600 "$SERVICE_FILE"
 fi
 

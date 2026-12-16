@@ -104,8 +104,13 @@ impl PasswordAuth {
     }
 
     /// Updates username (if non-empty) and password (hashed with Argon2id),
-    /// persisting to `auth.json` with `0600` permissions.
-    pub fn update_credentials(&self, new_username: Option<&str>, new_password: &str) -> Result<()> {
+    /// persists to `auth.json` (`0600`), revokes all existing sessions, and
+    /// returns a fresh session token for the caller.
+    pub fn update_credentials(
+        &self,
+        new_username: Option<&str>,
+        new_password: &str,
+    ) -> Result<String> {
         if new_password.len() < MIN_PASSWORD_LEN {
             bail!("password must be at least {MIN_PASSWORD_LEN} characters");
         }
@@ -122,7 +127,11 @@ impl PasswordAuth {
         if let Some(path) = &self.config_path {
             save_credentials(path, &updated)?;
         }
-        Ok(())
+        let token = generate_token()?;
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.clear();
+        sessions.push_back(token.clone());
+        Ok(token)
     }
 
     pub fn issue_session(&self) -> Result<String> {
@@ -268,13 +277,16 @@ mod tests {
     }
 
     #[test]
-    fn updating_password_hashes_and_clears_default_flag() {
+    fn updating_password_hashes_clears_default_and_revokes_old_sessions() {
         let a = auth();
+        let old_tok = a.issue_session().unwrap();
         assert!(a.update_credentials(None, "123").is_err());
-        a.update_credentials(Some("newuser"), "newpass123").unwrap();
+        let new_tok = a.update_credentials(Some("newuser"), "newpass123").unwrap();
         assert!(!a.is_default_password());
         assert!(a.verify_credentials("newuser", "newpass123"));
         assert!(!a.verify_credentials("alice", "change-me"));
+        assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={old_tok}"))));
+        assert!(a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={new_tok}"))));
         let stored = a.creds.lock().unwrap().password_hash.clone();
         assert!(stored.starts_with("$argon2id$"), "must store Argon2id hash");
     }

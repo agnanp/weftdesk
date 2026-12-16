@@ -160,7 +160,7 @@ async fn handle_change_password(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     body: String,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<([(header::HeaderName, String); 1], StatusCode), StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     verify_same_origin(&headers)?;
 
@@ -173,17 +173,36 @@ async fn handle_change_password(
 
     let req: ChangePasswordRequest =
         serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    if !auth.verify_password(&req.current_password) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        return Err(StatusCode::UNAUTHORIZED);
-    }
 
-    auth.update_credentials(req.new_username.as_deref(), &req.new_password)
-        .map_err(|e| {
-            error!("failed to update credentials: {e:#}");
-            StatusCode::BAD_REQUEST
-        })?;
-    Ok(StatusCode::OK)
+    let state_bg = Arc::clone(&state);
+    let outcome = tokio::task::spawn_blocking(move || {
+        let Some(auth) = &state_bg.password_auth else {
+            return Err(StatusCode::NOT_FOUND);
+        };
+        if !auth.verify_password(&req.current_password) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        auth.update_credentials(req.new_username.as_deref(), &req.new_password)
+            .map_err(|e| {
+                error!("failed to update credentials: {e:#}");
+                StatusCode::BAD_REQUEST
+            })
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let token = match outcome {
+        Ok(tok) => tok,
+        Err(StatusCode::UNAUTHORIZED) => {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Err(code) => return Err(code),
+    };
+    Ok((
+        [(header::SET_COOKIE, auth::session_cookie_header(&token))],
+        StatusCode::OK,
+    ))
 }
 
 async fn handle_login(
@@ -194,21 +213,36 @@ async fn handle_login(
     verify_tailscale_user(&state.allowed_user, &headers)?;
     verify_same_origin(&headers)?;
 
-    let Some(auth) = &state.password_auth else {
+    if state.password_auth.is_none() {
         return Ok(([(header::SET_COOKIE, String::new())], StatusCode::OK));
-    };
+    }
 
     let req: LoginRequest = serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    if !auth.verify_credentials(&req.username, &req.password) {
+    let state_bg = Arc::clone(&state);
+    let ok = tokio::task::spawn_blocking(move || {
+        state_bg
+            .password_auth
+            .as_ref()
+            .is_some_and(|a| a.verify_credentials(&req.username, &req.password))
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if !ok {
         // Slow down brute-force attempts without locking out legitimate retries.
         tokio::time::sleep(Duration::from_millis(500)).await;
         return Err(StatusCode::UNAUTHORIZED);
     }
 
-    let token = auth.issue_session().map_err(|e| {
-        error!("failed to issue session token: {e:#}");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    let token = state
+        .password_auth
+        .as_ref()
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
+        .issue_session()
+        .map_err(|e| {
+            error!("failed to issue session token: {e:#}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     Ok((
         [(header::SET_COOKIE, auth::session_cookie_header(&token))],
         StatusCode::OK,
