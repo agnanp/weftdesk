@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/target/release/taildesk"
+
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo "error: tailscale is not installed. Install it from https://tailscale.com/download" >&2
+  exit 1
+fi
+
+# Read Tailscale login and MagicDNS hostname from `tailscale status --json`.
+read -r TS_LOGIN TS_DNS < <(
+  tailscale status --json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+self_node = s.get("Self") or {}
+uid = str(self_node.get("UserID", ""))
+login = (s.get("User") or {}).get(uid, {}).get("LoginName", "")
+dns = self_node.get("DNSName", "").rstrip(".")
+print(login, dns)
+'
+)
+
+ALLOW_USER="${TAILDESK_ALLOW_USER:-$TS_LOGIN}"
+if [[ -z "$ALLOW_USER" ]]; then
+  echo "error: could not detect Tailscale login (is tailscale up?). Set TAILDESK_ALLOW_USER and retry." >&2
+  exit 1
+fi
+
+if [[ ! -x "$BIN" ]]; then
+  echo "Building release binary..."
+  (cd "$ROOT" && cargo build --release --locked)
+fi
+
+echo "1/4 Configuring /dev/uinput access (sudo required)..."
+sudo cp "$ROOT/deploy/99-taildesk-uinput.rules" /etc/udev/rules.d/
+sudo modprobe uinput
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+
+if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
+  echo "2/4 Allowing WebRTC UDP on tailscale0 in ufw..."
+  sudo ufw allow in on tailscale0 to any proto udp >/dev/null
+else
+  echo "2/4 Firewall (ufw) not active — skipping."
+fi
+
+echo "3/4 Exposing HTTPS via tailscale serve..."
+tailscale serve --bg --https=7443 http://127.0.0.1:7443
+
+echo "4/4 Installing binary and starting systemd user service..."
+install -Dm755 "$BIN" "$HOME/.local/bin/taildesk"
+mkdir -p "$HOME/.config/systemd/user"
+sed \
+  -e "s|^Environment=TAILDESK_ALLOW_USER=.*|Environment=TAILDESK_ALLOW_USER=$ALLOW_USER|" \
+  -e "s|^Environment=DISPLAY=.*|Environment=DISPLAY=${DISPLAY:-:0}|" \
+  -e "s|^Environment=XAUTHORITY=.*|Environment=XAUTHORITY=${XAUTHORITY:-%h/.Xauthority}|" \
+  "$ROOT/deploy/taildesk.service" > "$HOME/.config/systemd/user/taildesk.service"
+
+systemctl --user daemon-reload
+systemctl --user enable --now taildesk.service
+
+echo
+echo "TailDesk is running for $ALLOW_USER."
+if [[ -n "$TS_DNS" ]]; then
+  echo "Open: https://$TS_DNS:7443"
+else
+  echo "Open: https://<your-hostname>.<tailnet>.ts.net:7443"
+fi

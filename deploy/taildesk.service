@@ -1,0 +1,15 @@
+[Unit]
+Description=TailDesk remote desktop host
+
+[Service]
+ExecStart=%h/.local/bin/taildesk
+# Required: the Tailscale login allowed to control this desktop.
+Environment=TAILDESK_ALLOW_USER=you@example.com
+# Set if your desktop session does not export DISPLAY/XAUTHORITY into systemd --user.
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=%h/.Xauthority
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

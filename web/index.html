@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>TailDesk</title>
+  <style>
+    html, body { margin: 0; background: #0d0d0d; height: 100%; overflow: hidden; display: grid; place-items: center; }
+    video { max-width: 100vw; max-height: 100vh; cursor: crosshair; outline: none; }
+  </style>
+</head>
+<body>
+  <video id="screen" autoplay playsinline muted tabindex="0"></video>
+  <script>
+    const video = document.getElementById("screen");
+
+    async function connect() {
+      const pc = new RTCPeerConnection();
+      const dc = pc.createDataChannel("input");
+
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.ontrack = (e) => { video.srcObject = e.streams[0]; };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      // Wait for ICE gathering to finish for simple single-POST signaling
+      await new Promise((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        pc.onicegatheringstatechange = () => {
+          if (pc.iceGatheringState === "complete") resolve();
+        };
+      });
+
+      const resp = await fetch("/offer", {
+        method: "POST",
+        body: pc.localDescription.sdp,
+      });
+      if (!resp.ok) throw new Error("Signaling failed: " + resp.status);
+
+      const answerSdp = await resp.text();
+      await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+
+      const send = (obj) => { if (dc.readyState === "open") dc.send(JSON.stringify(obj)); };
+
+      const normPos = (e) => {
+        const r = video.getBoundingClientRect();
+        return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+      };
+
+      // High-rate mice fire >100 pointermoves/s; send only the latest position per frame.
+      let pendingMove = null;
+      video.addEventListener("pointermove", (e) => {
+        const first = pendingMove === null;
+        pendingMove = normPos(e);
+        if (first) requestAnimationFrame(() => { send({ t: "m", ...pendingMove }); pendingMove = null; });
+      });
+      video.addEventListener("pointerdown", (e) => {
+        video.focus();
+        video.setPointerCapture(e.pointerId); // so pointerup is delivered even if released outside the video
+        send({ t: "m", ...normPos(e) });
+        send({ t: "b", btn: e.button, down: true });
+      });
+      video.addEventListener("pointerup",   (e) => send({ t: "b", btn: e.button, down: false }));
+      video.addEventListener("contextmenu", (e) => e.preventDefault());
+      video.addEventListener("wheel",       (e) => { e.preventDefault(); send({ t: "w", dy: Math.round(e.deltaY) }); }, { passive: false });
+      // Keys only while the video has focus, so browser shortcuts work elsewhere on the page.
+      // The host handles key auto-repeat itself, so browser repeats are dropped.
+      const heldKeys = new Set();
+      video.addEventListener("keydown", (e) => {
+        e.preventDefault();
+        if (!e.repeat) { heldKeys.add(e.code); send({ t: "k", code: e.code, down: true }); }
+      });
+      video.addEventListener("keyup", (e) => {
+        e.preventDefault();
+        heldKeys.delete(e.code);
+        send({ t: "k", code: e.code, down: false });
+      });
+      video.addEventListener("blur", () => {
+        for (const code of heldKeys) send({ t: "k", code, down: false });
+        heldKeys.clear();
+      });
+    }
+
+    connect().catch(console.error);
+  </script>
+</body>
+</html>
