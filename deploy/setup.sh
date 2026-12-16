@@ -52,11 +52,31 @@ sudo tailscale serve --bg --https=7443 http://127.0.0.1:7443
 echo "4/4 Installing binary and starting systemd user service..."
 install -Dm755 "$BIN" "$HOME/.local/bin/taildesk"
 mkdir -p "$HOME/.config/systemd/user"
+
+# Optional browser login credentials (saved with 0600 permissions)
+AUTH_USER="${TAILDESK_USERNAME:-}"
+AUTH_PASS="${TAILDESK_PASSWORD:-}"
+if [[ -t 0 && -z "$AUTH_PASS" ]]; then
+  read -r -p "Browser login username [${USER}]: " AUTH_USER
+  AUTH_USER="${AUTH_USER:-$USER}"
+  read -r -s -p "Browser login password (leave empty to skip): " AUTH_PASS
+  echo
+fi
+
+SERVICE_FILE="$HOME/.config/systemd/user/taildesk.service"
 sed \
   -e "s|^Environment=TAILDESK_ALLOW_USER=.*|Environment=TAILDESK_ALLOW_USER=$ALLOW_USER|" \
   -e "s|^Environment=DISPLAY=.*|Environment=DISPLAY=${DISPLAY:-:0}|" \
   -e "s|^Environment=XAUTHORITY=.*|Environment=XAUTHORITY=${XAUTHORITY:-%h/.Xauthority}|" \
-  "$ROOT/deploy/taildesk.service" > "$HOME/.config/systemd/user/taildesk.service"
+  "$ROOT/deploy/taildesk.service" > "$SERVICE_FILE"
+
+if [[ -n "$AUTH_PASS" ]]; then
+  sed -i \
+    -e "s|^#Environment=TAILDESK_USERNAME=.*|Environment=TAILDESK_USERNAME=${AUTH_USER:-$USER}|" \
+    -e "s|^#Environment=TAILDESK_PASSWORD=.*|Environment=TAILDESK_PASSWORD=$AUTH_PASS|" \
+    "$SERVICE_FILE"
+  chmod 600 "$SERVICE_FILE"
+fi
 
 systemctl --user daemon-reload
 systemctl --user enable --now taildesk.service

@@ -10,10 +10,12 @@ description = "Clean-room Apache-2.0 remote desktop host over Tailscale and WebR
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] } # MIT — local signaling HTTP server
 evdev = "0.13"               # MIT / Apache-2.0 — Linux uinput virtual devices
+getrandom = "0.4"            # MIT / Apache-2.0 — OS CSPRNG for session tokens
 openh264 = "0.9"             # BSD-2-Clause — software H.264 baseline encoder
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 str0m = "0.26"               # MIT / Apache-2.0 — Sans-IO WebRTC engine
+subtle = "2"                 # BSD-3-Clause — constant-time credential comparison
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

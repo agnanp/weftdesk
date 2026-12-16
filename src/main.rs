@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod auth;
 mod capture;
 mod encoder;
 mod input;
@@ -8,6 +9,7 @@ mod rtc_session;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -17,9 +19,12 @@ use axum::{
     response::Html,
     routing::{get, post},
 };
+use serde::Deserialize;
 use tokio::task::AbortHandle;
 use tracing::{error, info, level_filters::LevelFilter};
 use tracing_subscriber::EnvFilter;
+
+use crate::auth::PasswordAuth;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
@@ -30,6 +35,7 @@ const LISTEN_ADDR: &str = "127.0.0.1:7443";
 struct AppState {
     tailscale_ip: IpAddr,
     allowed_user: String,
+    password_auth: Option<PasswordAuth>,
     /// One viewer at a time: a new offer (e.g. a page refresh) replaces the running session.
     session: Mutex<Option<AbortHandle>>,
 }
@@ -52,11 +58,20 @@ async fn main() -> Result<()> {
         .filter(|u| !u.is_empty())
         .context("TAILDESK_ALLOW_USER must be set to the permitted Tailscale login")?;
 
-    info!(%tailscale_ip, %allowed_user, "Starting taildesk host on {LISTEN_ADDR}");
+    let password_auth = PasswordAuth::load(&allowed_user);
+    let login_required = password_auth.is_some();
+
+    info!(
+        %tailscale_ip,
+        %allowed_user,
+        login_required,
+        "Starting taildesk host on {LISTEN_ADDR}"
+    );
 
     let state = Arc::new(AppState {
         tailscale_ip,
         allowed_user,
+        password_auth,
         session: Mutex::new(None),
     });
 
@@ -71,6 +86,10 @@ async fn main() -> Result<()> {
             get(serve_static("application/javascript", SERVICE_WORKER_JS)),
         )
         .route("/icon.svg", get(serve_static("image/svg+xml", ICON_SVG)))
+        .route("/auth/status", get(handle_auth_status))
+        .route("/auth/password", post(handle_change_password))
+        .route("/login", post(handle_login))
+        .route("/logout", post(handle_logout))
         .route("/offer", post(handle_offer))
         .with_state(state);
 
@@ -102,6 +121,124 @@ fn serve_static(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangePasswordRequest {
+    current_password: String,
+    #[serde(default)]
+    new_username: Option<String>,
+    new_password: String,
+}
+
+async fn handle_auth_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<([(header::HeaderName, &'static str); 1], String), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    let (login_required, authenticated, default_password) = match &state.password_auth {
+        Some(auth) => (
+            true,
+            auth.is_authenticated(&headers),
+            auth.is_default_password(),
+        ),
+        None => (false, true, false),
+    };
+    let body = format!(
+        r#"{{"login_required":{login_required},"authenticated":{authenticated},"default_password":{default_password}}}"#
+    );
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+}
+
+async fn handle_change_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: String,
+) -> Result<StatusCode, StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    verify_same_origin(&headers)?;
+
+    let Some(auth) = &state.password_auth else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    if !auth.is_authenticated(&headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let req: ChangePasswordRequest =
+        serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !auth.verify_password(&req.current_password) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    auth.update_credentials(req.new_username.as_deref(), &req.new_password)
+        .map_err(|e| {
+            error!("failed to update credentials: {e:#}");
+            StatusCode::BAD_REQUEST
+        })?;
+    Ok(StatusCode::OK)
+}
+
+async fn handle_login(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: String,
+) -> Result<([(header::HeaderName, String); 1], StatusCode), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    verify_same_origin(&headers)?;
+
+    let Some(auth) = &state.password_auth else {
+        return Ok(([(header::SET_COOKIE, String::new())], StatusCode::OK));
+    };
+
+    let req: LoginRequest = serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !auth.verify_credentials(&req.username, &req.password) {
+        // Slow down brute-force attempts without locking out legitimate retries.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let token = auth.issue_session().map_err(|e| {
+        error!("failed to issue session token: {e:#}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok((
+        [(header::SET_COOKIE, auth::session_cookie_header(&token))],
+        StatusCode::OK,
+    ))
+}
+
+async fn handle_logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<([(header::HeaderName, String); 1], StatusCode), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    verify_same_origin(&headers)?;
+
+    if let Some(auth) = &state.password_auth {
+        auth.revoke(&headers);
+    }
+    if let Some(old) = state
+        .session
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        old.abort();
+    }
+    Ok((
+        [(header::SET_COOKIE, auth::clear_cookie_header())],
+        StatusCode::OK,
+    ))
+}
+
 async fn handle_offer(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -109,6 +246,11 @@ async fn handle_offer(
 ) -> Result<String, StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     verify_same_origin(&headers)?;
+    if let Some(auth) = &state.password_auth
+        && !auth.is_authenticated(&headers)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
 
     let (answer, handle) = rtc_session::start_session(state.tailscale_ip, offer_sdp)
         .await

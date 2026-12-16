@@ -5,6 +5,9 @@ Description=TailDesk remote desktop host
 ExecStart=%h/.local/bin/taildesk
 # Required: the Tailscale login allowed to control this desktop.
 Environment=TAILDESK_ALLOW_USER=you@example.com
+# Optional: require username/password login in the browser (set both to enable).
+#Environment=TAILDESK_USERNAME=admin
+#Environment=TAILDESK_PASSWORD=change-me
 # Set if your desktop session does not export DISPLAY/XAUTHORITY into systemd --user.
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=%h/.Xauthority

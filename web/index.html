@@ -188,6 +188,68 @@
       caret-color: transparent;
     }
 
+    /* Login overlay */
+    .login-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(13, 13, 13, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      z-index: 30;
+    }
+    .login-backdrop[hidden] { display: none; }
+    .login-card {
+      width: min(100%, 340px);
+      padding: 24px;
+      border-radius: 16px;
+      background: #18181b;
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 14px;
+    }
+    .login-card h1 {
+      margin: 0;
+      font-size: 1.125rem;
+      font-weight: 600;
+    }
+    .login-card label {
+      display: grid;
+      gap: 6px;
+      font-size: 0.8125rem;
+      color: var(--muted);
+    }
+    .login-card input {
+      height: 44px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0d0d0d;
+      color: var(--text);
+      font-size: 1rem;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .login-card input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .login-card button[type="submit"] {
+      height: 44px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #09090b;
+      font: 600 0.9375rem/1 system-ui, -apple-system, sans-serif;
+      cursor: pointer;
+    }
+    .login-card button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
+    .login-error {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--err);
+      min-height: 1em;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .hud button, .keybar button { transition: none; }
     }
@@ -209,6 +271,8 @@
       <button id="btn-rclick" type="button" aria-pressed="false" aria-label="Right-click mode" title="Right-click next tap">R-Click</button>
       <button id="btn-fs" type="button" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
       <button id="btn-reconnect" type="button" aria-label="Reconnect" title="Reconnect">↻</button>
+      <button id="btn-passwd" type="button" aria-label="Change password" title="Change password" hidden>Password</button>
+      <button id="btn-logout" type="button" aria-label="Log out" title="Log out" hidden>Logout</button>
     </div>
     <button id="btn-menu" type="button" aria-expanded="false" aria-controls="hud-actions" aria-label="Controls">
       <span id="dot" class="dot" data-state="connecting" aria-hidden="true"></span>
@@ -233,6 +297,22 @@
   <button id="status" type="button" role="status" aria-live="polite">Connecting…</button>
   <input id="kbd" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" />
 
+  <div id="login-view" class="login-backdrop" hidden>
+    <form id="login-form" class="login-card">
+      <h1>TailDesk Login</h1>
+      <label>
+        Username
+        <input id="login-user" name="username" type="text" autocomplete="username" required />
+      </label>
+      <label>
+        Password
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <p id="login-err" class="login-error" role="alert"></p>
+      <button id="login-submit" type="submit">Sign in</button>
+    </form>
+  </div>
+
   <script>
     const video = document.getElementById("screen");
     const statusEl = document.getElementById("status");
@@ -251,7 +331,24 @@
     const btnRclick = document.getElementById("btn-rclick");
     const btnFs = document.getElementById("btn-fs");
     const btnReconnect = document.getElementById("btn-reconnect");
+    const btnPasswd = document.getElementById("btn-passwd");
+    const btnLogout = document.getElementById("btn-logout");
     const kbdInput = document.getElementById("kbd");
+    const loginView = document.getElementById("login-view");
+    const loginForm = document.getElementById("login-form");
+    const loginUser = document.getElementById("login-user");
+    const loginPass = document.getElementById("login-pass");
+    const loginErr = document.getElementById("login-err");
+    const loginSubmit = document.getElementById("login-submit");
+    const passwdView = document.getElementById("passwd-view");
+    const passwdForm = document.getElementById("passwd-form");
+    const passwdWarn = document.getElementById("passwd-warn");
+    const pwCur = document.getElementById("pw-cur");
+    const pwUser = document.getElementById("pw-user");
+    const pwNew = document.getElementById("pw-new");
+    const pwErr = document.getElementById("pw-err");
+    const pwCancel = document.getElementById("pw-cancel");
+    const pwSubmit = document.getElementById("pw-submit");
 
     let pc = null;
     let dc = null;
@@ -381,6 +478,53 @@
     btnZreset.addEventListener("click", () => setZoom(1));
     btnKeys.addEventListener("click", () => setKeybarOpen(keybar.hidden));
     btnReconnect.addEventListener("click", () => { setMenuOpen(false); start(); });
+    const openPasswd = (isDefault = false) => {
+      setMenuOpen(false);
+      passwdWarn.hidden = !isDefault;
+      pwErr.textContent = "";
+      pwCur.value = "";
+      pwUser.value = "";
+      pwNew.value = "";
+      passwdView.hidden = false;
+      pwCur.focus();
+    };
+    btnPasswd.addEventListener("click", () => openPasswd(false));
+    pwCancel.addEventListener("click", () => { passwdView.hidden = true; });
+    passwdForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      pwErr.textContent = "";
+      pwSubmit.disabled = true;
+      try {
+        const resp = await fetch("/auth/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            current_password: pwCur.value,
+            new_username: pwUser.value.trim() || null,
+            new_password: pwNew.value,
+          }),
+        });
+        if (!resp.ok) {
+          pwErr.textContent = resp.status === 401 ? "Current password is wrong" : "Password must be at least 4 characters";
+          return;
+        }
+        passwdView.hidden = true;
+        setStatus("Password updated", "connected");
+        setTimeout(() => { if (pc?.connectionState === "connected") setStatus("", "connected"); }, 2000);
+      } catch (err) {
+        pwErr.textContent = err.message;
+      } finally {
+        pwSubmit.disabled = false;
+      }
+    });
+    btnLogout.addEventListener("click", async () => {
+      setMenuOpen(false);
+      setKeybarOpen(false);
+      if (pc) { pc.close(); pc = null; }
+      video.srcObject = null;
+      await fetch("/logout", { method: "POST" }).catch(() => {});
+      showLogin();
+    });
     btnRclick.addEventListener("click", () => {
       rightClickNext = !rightClickNext;
       btnRclick.setAttribute("aria-pressed", String(rightClickNext));
@@ -727,20 +871,103 @@
         method: "POST",
         body: pc.localDescription.sdp,
       });
+      if (resp.status === 401) {
+        showLogin();
+        return;
+      }
       if (!resp.ok) throw new Error("Signaling failed (" + resp.status + ")");
 
       const answerSdp = await resp.text();
       await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
     }
 
+    const showLogin = () => {
+      setStatus("", "error");
+      loginErr.textContent = "";
+      loginPass.value = "";
+      loginView.hidden = false;
+      loginUser.focus();
+    };
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      loginErr.textContent = "";
+      loginSubmit.disabled = true;
+      try {
+        const resp = await fetch("/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: loginUser.value, password: loginPass.value }),
+        });
+        if (!resp.ok) {
+          loginErr.textContent = resp.status === 401 ? "Invalid username or password" : `Login failed (${resp.status})`;
+          loginPass.focus();
+          return;
+        }
+        loginView.hidden = true;
+        loginPass.value = "";
+        btnLogout.hidden = false;
+        btnPasswd.hidden = false;
+        const st = await fetch("/auth/status").then((r) => r.ok ? r.json() : null).catch(() => null);
+        if (st?.default_password) openPasswd(true);
+        start();
+      } catch (err) {
+        loginErr.textContent = err.message;
+      } finally {
+        loginSubmit.disabled = false;
+      }
+    });
+
     const start = () => connect().catch((err) => {
       console.error(err);
       setStatus(err.message + " — tap to retry", "error");
     });
 
+    const boot = async () => {
+      try {
+        const resp = await fetch("/auth/status");
+        if (resp.ok) {
+          const auth = await resp.json();
+          btnLogout.hidden = !auth.login_required;
+          btnPasswd.hidden = !auth.login_required;
+          if (auth.login_required && !auth.authenticated) {
+            showLogin();
+            return;
+          }
+          if (auth.default_password) openPasswd(true);
+        }
+      } catch {}
+      start();
+    };
+
     statusEl.addEventListener("click", start);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-    start();
+    boot();
   </script>
+  <div id="passwd-view" class="login-backdrop" hidden>
+    <form id="passwd-form" class="login-card">
+      <h1>Change Password</h1>
+      <p id="passwd-warn" class="login-error" style="color: var(--warn);" hidden>
+        You are using the default password. Please change it now.
+      </p>
+      <label>
+        Current password
+        <input id="pw-cur" type="password" autocomplete="current-password" required />
+      </label>
+      <label>
+        New username (optional)
+        <input id="pw-user" type="text" autocomplete="username" placeholder="Keep current" />
+      </label>
+      <label>
+        New password
+        <input id="pw-new" type="password" autocomplete="new-password" minlength="4" required />
+      </label>
+      <p id="pw-err" class="login-error" role="alert"></p>
+      <div style="display:flex;gap:8px;">
+        <button id="pw-cancel" type="button" style="flex:1;height:44px;border:1px solid var(--border);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;">Cancel</button>
+        <button id="pw-submit" type="submit" style="flex:1;">Save</button>
+      </div>
+    </form>
+  </div>
 </body>
 </html>
