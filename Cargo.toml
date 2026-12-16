@@ -8,6 +8,7 @@ description = "Clean-room Apache-2.0 remote desktop host over Tailscale and WebR
 
 [dependencies]
 anyhow = "1"
+argon2 = { version = "0.5", features = ["std"] } # MIT / Apache-2.0 — Argon2id password hashing
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] } # MIT — local signaling HTTP server
 evdev = "0.13"               # MIT / Apache-2.0 — Linux uinput virtual devices
 getrandom = "0.4"            # MIT / Apache-2.0 — OS CSPRNG for session tokens

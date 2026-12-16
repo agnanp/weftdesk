@@ -58,7 +58,7 @@ async fn main() -> Result<()> {
         .filter(|u| !u.is_empty())
         .context("TAILDESK_ALLOW_USER must be set to the permitted Tailscale login")?;
 
-    let password_auth = PasswordAuth::load(&allowed_user);
+    let password_auth = PasswordAuth::load(&allowed_user)?;
     let login_required = password_auth.is_some();
 
     info!(

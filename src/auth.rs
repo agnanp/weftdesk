@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+};
 use axum::http::{HeaderMap, header};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -18,13 +22,13 @@ const MIN_PASSWORD_LEN: usize = 4;
 #[serde(deny_unknown_fields)]
 struct Credentials {
     username: String,
-    password: String,
+    password_hash: String,
     #[serde(default)]
     is_default: bool,
 }
 
 /// Optional username/password gate layered on top of Tailscale identity.
-/// Secrets are never logged (`Debug` is intentionally not derived).
+/// Passwords are stored as Argon2id PHC hashes; secrets are never logged (`Debug` omitted).
 pub struct PasswordAuth {
     creds: Mutex<Credentials>,
     config_path: Option<PathBuf>,
@@ -33,38 +37,42 @@ pub struct PasswordAuth {
 
 impl PasswordAuth {
     /// Loads credentials from `~/.config/taildesk/auth.json` if present,
-    /// otherwise falls back to `TAILDESK_USERNAME` / `TAILDESK_PASSWORD`.
-    pub fn load(default_user: &str) -> Option<Self> {
+    /// otherwise hashes `TAILDESK_PASSWORD` from the environment.
+    pub fn load(default_user: &str) -> Result<Option<Self>> {
         let config_path = default_config_path();
         if let Some(path) = &config_path
             && let Ok(raw) = fs::read_to_string(path)
             && let Ok(creds) = serde_json::from_str::<Credentials>(&raw)
-            && !creds.password.is_empty()
+            && PasswordHash::new(&creds.password_hash).is_ok()
         {
-            return Some(Self {
+            return Ok(Some(Self {
                 creds: Mutex::new(creds),
                 config_path,
                 sessions: Mutex::new(VecDeque::new()),
-            });
+            }));
         }
 
-        let password = std::env::var("TAILDESK_PASSWORD")
+        let Some(password) = std::env::var("TAILDESK_PASSWORD")
             .ok()
-            .filter(|p| !p.is_empty())?;
+            .filter(|p| !p.is_empty())
+        else {
+            return Ok(None);
+        };
         let username = std::env::var("TAILDESK_USERNAME")
             .ok()
             .filter(|u| !u.is_empty())
             .unwrap_or_else(|| default_user.to_string());
         let is_default = matches!(password.as_str(), "change-me" | "taildesk" | "admin");
-        Some(Self {
+        let password_hash = hash_password(&password)?;
+        Ok(Some(Self {
             creds: Mutex::new(Credentials {
                 username,
-                password,
+                password_hash,
                 is_default,
             }),
             config_path,
             sessions: Mutex::new(VecDeque::new()),
-        })
+        }))
     }
 
     pub fn is_default_password(&self) -> bool {
@@ -75,28 +83,39 @@ impl PasswordAuth {
     }
 
     pub fn verify_credentials(&self, username: &str, password: &str) -> bool {
-        let creds = self.creds.lock().unwrap_or_else(PoisonError::into_inner);
+        let creds = self
+            .creds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let user_ok = ct_str_eq(username, &creds.username);
-        let pass_ok = ct_str_eq(password, &creds.password);
+        let pass_ok = verify_hash(password, &creds.password_hash);
         user_ok & pass_ok
     }
 
     pub fn verify_password(&self, password: &str) -> bool {
-        let creds = self.creds.lock().unwrap_or_else(PoisonError::into_inner);
-        ct_str_eq(password, &creds.password)
+        let hash = self
+            .creds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .password_hash
+            .clone();
+        verify_hash(password, &hash)
     }
 
-    /// Updates username (if non-empty) and password, persists with `0600` permissions.
+    /// Updates username (if non-empty) and password (hashed with Argon2id),
+    /// persisting to `auth.json` with `0600` permissions.
     pub fn update_credentials(&self, new_username: Option<&str>, new_password: &str) -> Result<()> {
         if new_password.len() < MIN_PASSWORD_LEN {
             bail!("password must be at least {MIN_PASSWORD_LEN} characters");
         }
+        let password_hash = hash_password(new_password)?;
         let updated = {
             let mut creds = self.creds.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(u) = new_username.map(str::trim).filter(|u| !u.is_empty()) {
                 creds.username = u.to_string();
             }
-            creds.password = new_password.to_string();
+            creds.password_hash = password_hash;
             creds.is_default = false;
             creds.clone()
         };
@@ -139,6 +158,28 @@ pub fn session_cookie_header(token: &str) -> String {
 
 pub fn clear_cookie_header() -> String {
     format!("{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=0")
+}
+
+fn hash_password(password: &str) -> Result<String> {
+    let mut salt_bytes = [0u8; 16];
+    if let Err(e) = getrandom::fill(&mut salt_bytes) {
+        bail!("failed to generate password salt: {e}");
+    }
+    let salt = SaltString::encode_b64(&salt_bytes)
+        .map_err(|e| anyhow::anyhow!("failed to encode salt: {e}"))?;
+    let hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| anyhow::anyhow!("failed to hash password: {e}"))?;
+    Ok(hash.to_string())
+}
+
+fn verify_hash(password: &str, phc: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(phc) else {
+        return false;
+    };
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok()
 }
 
 fn default_config_path() -> Option<PathBuf> {
@@ -203,7 +244,7 @@ mod tests {
         PasswordAuth {
             creds: Mutex::new(Credentials {
                 username: "alice".into(),
-                password: "change-me".into(),
+                password_hash: hash_password("change-me").unwrap(),
                 is_default: true,
             }),
             config_path: None,
@@ -227,13 +268,15 @@ mod tests {
     }
 
     #[test]
-    fn updating_password_clears_default_flag() {
+    fn updating_password_hashes_and_clears_default_flag() {
         let a = auth();
         assert!(a.update_credentials(None, "123").is_err());
         a.update_credentials(Some("newuser"), "newpass123").unwrap();
         assert!(!a.is_default_password());
         assert!(a.verify_credentials("newuser", "newpass123"));
         assert!(!a.verify_credentials("alice", "change-me"));
+        let stored = a.creds.lock().unwrap().password_hash.clone();
+        assert!(stored.starts_with("$argon2id$"), "must store Argon2id hash");
     }
 
     #[test]
