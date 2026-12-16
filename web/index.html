@@ -74,6 +74,8 @@
       border: 1px solid var(--border);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
+      max-width: calc(100dvw - 24px);
+      overflow-x: auto;
       z-index: 10;
     }
 
@@ -160,6 +162,9 @@
   <nav class="hud" aria-label="Session controls">
     <div id="hud-actions" class="hud-actions" hidden>
       <button id="btn-mode" type="button" aria-label="Touch cursor mode" title="Switch touch mode">Trackpad</button>
+      <button id="btn-zout" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+      <button id="btn-zreset" type="button" aria-label="Reset zoom" title="Reset zoom">100%</button>
+      <button id="btn-zin" type="button" aria-label="Zoom in" title="Zoom in">+</button>
       <button id="btn-kbd" type="button" aria-label="Toggle keyboard" title="Keyboard">⌨</button>
       <button id="btn-rclick" type="button" aria-pressed="false" aria-label="Right-click mode" title="Right-click next tap">R-Click</button>
       <button id="btn-fs" type="button" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
@@ -181,6 +186,9 @@
     const hudActions = document.getElementById("hud-actions");
     const btnMenu = document.getElementById("btn-menu");
     const btnMode = document.getElementById("btn-mode");
+    const btnZout = document.getElementById("btn-zout");
+    const btnZreset = document.getElementById("btn-zreset");
+    const btnZin = document.getElementById("btn-zin");
     const btnKbd = document.getElementById("btn-kbd");
     const btnRclick = document.getElementById("btn-rclick");
     const btnFs = document.getElementById("btn-fs");
@@ -205,6 +213,27 @@
 
     let cursorX = 0.5;
     let cursorY = 0.5;
+
+    // Zoom & pan state (CSS transform keeps video.getBoundingClientRect() accurate for pointer mapping)
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+
+    const applyTransform = () => {
+      const maxX = Math.max(0, (video.offsetWidth * zoom - window.innerWidth) / 2);
+      const maxY = Math.max(0, (video.offsetHeight * zoom - window.innerHeight) / 2);
+      panX = Math.min(maxX, Math.max(-maxX, panX));
+      panY = Math.min(maxY, Math.max(-maxY, panY));
+      video.style.transform = zoom === 1 ? "" : `translate(${panX}px, ${panY}px) scale(${zoom})`;
+      btnZreset.textContent = `${Math.round(zoom * 100)}%`;
+    };
+
+    const setZoom = (next) => {
+      zoom = Math.min(4, Math.max(1, next));
+      if (zoom === 1) { panX = 0; panY = 0; }
+      applyTransform();
+    };
+    window.addEventListener("resize", applyTransform);
 
     const setStatus = (msg, state) => {
       statusEl.textContent = msg;
@@ -232,6 +261,9 @@
       localStorage.setItem("taildesk_mode", currentMode());
       syncModeUi();
     });
+    btnZin.addEventListener("click", () => setZoom(zoom + 0.5));
+    btnZout.addEventListener("click", () => setZoom(zoom - 0.5));
+    btnZreset.addEventListener("click", () => setZoom(1));
     btnReconnect.addEventListener("click", () => { setMenuOpen(false); start(); });
     btnRclick.addEventListener("click", () => {
       rightClickNext = !rightClickNext;
@@ -248,10 +280,11 @@
     });
 
     // --- Pointer & Touch input ---
-    // Track active touch pointers for two-finger scroll, two-finger right-click, and touch modes.
+    // Track active touch pointers for pinch-to-zoom, two-finger pan/scroll, right-click, and touch modes.
     const touches = new Map();
     let twoFingerMoved = false;
-    let lastTwoFingerY = 0;
+    let lastTwoFingerMid = null;
+    let lastPinchDist = 0;
     let touchStart = null;
     let lastTouchPos = null;
     let pendingMove = null;
@@ -279,7 +312,8 @@
         if (touches.size === 2) {
           twoFingerMoved = false;
           const pts = [...touches.values()];
-          lastTwoFingerY = (pts[0].y + pts[1].y) / 2;
+          lastTwoFingerMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
           return;
         }
         if (touches.size > 2) return;
@@ -319,12 +353,31 @@
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (touches.size === 2) {
           const pts = [...touches.values()];
-          const midY = (pts[0].y + pts[1].y) / 2;
-          const dy = lastTwoFingerY - midY;
-          if (Math.abs(dy) > 4) {
+          const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+
+          if (lastPinchDist > 0 && Math.abs(dist - lastPinchDist) > 4) {
             twoFingerMoved = true;
-            send({ t: "w", dy: Math.round(dy * 3) });
-            lastTwoFingerY = midY;
+            setZoom(zoom * (dist / lastPinchDist));
+            lastPinchDist = dist;
+          }
+
+          if (lastTwoFingerMid) {
+            const dx = mid.x - lastTwoFingerMid.x;
+            const dy = mid.y - lastTwoFingerMid.y;
+            if (zoom > 1) {
+              if (Math.hypot(dx, dy) > 2) {
+                twoFingerMoved = true;
+                panX += dx;
+                panY += dy;
+                applyTransform();
+                lastTwoFingerMid = mid;
+              }
+            } else if (Math.abs(dy) > 4) {
+              twoFingerMoved = true;
+              send({ t: "w", dy: Math.round(-dy * 3) });
+              lastTwoFingerMid = mid;
+            }
           }
           return;
         }
