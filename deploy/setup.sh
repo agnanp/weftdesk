@@ -37,7 +37,7 @@ echo "1/4 Configuring /dev/uinput access (sudo required)..."
 sudo cp "$ROOT/deploy/99-taildesk-uinput.rules" /etc/udev/rules.d/
 sudo modprobe uinput
 sudo udevadm control --reload-rules
-sudo udevadm trigger
+sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 
 if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
   echo "2/4 Allowing WebRTC UDP on tailscale0 in ufw..."
@@ -47,7 +47,7 @@ else
 fi
 
 echo "3/4 Exposing HTTPS via tailscale serve..."
-tailscale serve --bg --https=7443 http://127.0.0.1:7443
+sudo tailscale serve --bg --https=7443 http://127.0.0.1:7443
 
 echo "4/4 Installing binary and starting systemd user service..."
 install -Dm755 "$BIN" "$HOME/.local/bin/taildesk"
