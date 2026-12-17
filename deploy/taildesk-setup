@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo "error: tailscale is not installed. Install it from https://tailscale.com/download" >&2
+  exit 1
+fi
+
+read -r TS_LOGIN TS_DNS < <(
+  tailscale status --json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+self_node = s.get("Self") or {}
+uid = str(self_node.get("UserID", ""))
+login = (s.get("User") or {}).get(uid, {}).get("LoginName", "")
+dns = self_node.get("DNSName", "").rstrip(".")
+print(login, dns)
+'
+)
+
+ALLOW_USER="${TAILDESK_ALLOW_USER:-$TS_LOGIN}"
+if [[ -z "$ALLOW_USER" ]]; then
+  echo "error: could not detect Tailscale login (is tailscale up?). Set TAILDESK_ALLOW_USER and retry." >&2
+  exit 1
+fi
+
+if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
+  echo "1/3 Allowing WebRTC UDP on tailscale0 in ufw..."
+  sudo ufw allow in on tailscale0 to any proto udp >/dev/null
+else
+  echo "1/3 Firewall (ufw) not active — skipping."
+fi
+
+echo "2/3 Exposing HTTPS via tailscale serve..."
+sudo tailscale serve --bg --https=7443 http://127.0.0.1:7443
+
+echo "3/3 Configuring and starting taildesk.service..."
+AUTH_USER="${TAILDESK_USERNAME:-}"
+AUTH_PASS="${TAILDESK_PASSWORD:-}"
+if [[ -z "$AUTH_PASS" && -r /dev/tty ]]; then
+  read -r -p "Browser login username [${USER}]: " AUTH_USER </dev/tty || true
+  AUTH_USER="${AUTH_USER:-$USER}"
+  read -r -s -p "Browser login password (leave empty for Tailscale-only): " AUTH_PASS </dev/tty || true
+  echo >/dev/tty
+fi
+
+OVERRIDE_DIR="$HOME/.config/systemd/user/taildesk.service.d"
+OVERRIDE_FILE="$OVERRIDE_DIR/override.conf"
+mkdir -p "$OVERRIDE_DIR"
+
+ALLOW_USER="$ALLOW_USER" \
+AUTH_USER="${AUTH_USER:-$USER}" \
+AUTH_PASS="$AUTH_PASS" \
+DISP="${DISPLAY:-:0}" \
+XAUTH="${XAUTHORITY:-%h/.Xauthority}" \
+OVERRIDE_FILE="$OVERRIDE_FILE" \
+python3 -c '
+import os
+def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
+lines = [
+    "[Service]\n",
+    f"Environment=\"TAILDESK_ALLOW_USER={esc(os.environ[\"ALLOW_USER\"])}\"\n",
+    f"Environment=\"DISPLAY={esc(os.environ[\"DISP\"])}\"\n",
+    f"Environment=\"XAUTHORITY={esc(os.environ[\"XAUTH\"])}\"\n",
+]
+if os.environ["AUTH_PASS"]:
+    lines.append(f"Environment=\"TAILDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
+    lines.append(f"Environment=\"TAILDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+with open(os.environ["OVERRIDE_FILE"], "w") as f:
+    f.writelines(lines)
+'
+chmod 600 "$OVERRIDE_FILE"
+
+systemctl --user daemon-reload
+systemctl --user enable taildesk.service
+systemctl --user restart taildesk.service
+
+echo
+echo "TailDesk is running for $ALLOW_USER."
+if [[ -n "$TS_DNS" ]]; then
+  echo "Open: https://$TS_DNS:7443"
+else
+  echo "Open: https://<your-hostname>.<tailnet>.ts.net:7443"
+fi

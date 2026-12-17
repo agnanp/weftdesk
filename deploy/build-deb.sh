@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(awk -F'"' '/^version = / {print $2; exit}' "$ROOT/Cargo.toml")"
+ARCH="$(dpkg --print-architecture)"
+BIN="$ROOT/target/release/taildesk"
+
+if [[ ! -x "$BIN" ]]; then
+  echo "Building release binary..."
+  (cd "$ROOT" && cargo build --release --locked)
+fi
+
+STAGE="$(mktemp -d)"
+chmod 755 "$STAGE"
+trap 'rm -rf "$STAGE"' EXIT
+
+mkdir -p \
+  "$STAGE/DEBIAN" \
+  "$STAGE/usr/bin" \
+  "$STAGE/etc/udev/rules.d" \
+  "$STAGE/usr/lib/systemd/user"
+
+install -Dm755 "$BIN" "$STAGE/usr/bin/taildesk"
+install -Dm755 "$ROOT/deploy/taildesk-setup" "$STAGE/usr/bin/taildesk-setup"
+install -Dm644 "$ROOT/deploy/99-taildesk-uinput.rules" "$STAGE/etc/udev/rules.d/99-taildesk-uinput.rules"
+
+sed 's|^ExecStart=.*|ExecStart=/usr/bin/taildesk|' \
+  "$ROOT/deploy/taildesk.service" > "$STAGE/usr/lib/systemd/user/taildesk.service"
+chmod 644 "$STAGE/usr/lib/systemd/user/taildesk.service"
+
+cat > "$STAGE/DEBIAN/control" <<EOF
+Package: taildesk
+Version: $VERSION
+Section: net
+Priority: optional
+Architecture: $ARCH
+Depends: python3
+Recommends: tailscale
+Maintainer: agnanp <https://github.com/agnanp/taildesk>
+Description: Clean-room Apache-2.0 remote desktop host over Tailscale and WebRTC
+ Streams an X11 desktop over WebRTC (str0m + OpenH264) with an embedded PWA
+ viewer for desktop and Android.
+EOF
+
+cat > "$STAGE/DEBIAN/postinst" <<'EOF'
+#!/usr/bin/env bash
+set -e
+modprobe uinput 2>/dev/null || true
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+fi
+echo "TailDesk installed. Run 'taildesk-setup' as your desktop user to finish setup."
+EOF
+chmod 755 "$STAGE/DEBIAN/postinst"
+
+mkdir -p "$ROOT/dist"
+OUT="$ROOT/dist/taildesk_${VERSION}_${ARCH}.deb"
+dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
+echo "Built: $OUT"
