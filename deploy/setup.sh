@@ -5,22 +5,41 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/target/release/taildesk"
 
 if ! command -v tailscale >/dev/null 2>&1; then
-  echo "error: tailscale is not installed. Install it from https://tailscale.com/download" >&2
-  exit 1
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "error: tailscale is not installed and curl is missing. Install Tailscale from https://tailscale.com/download" >&2
+    exit 1
+  fi
+  echo "Tailscale not found. Installing Tailscale (sudo required)..."
+  curl -fsSL https://tailscale.com/install.sh | sh
 fi
 
-# Read Tailscale login and MagicDNS hostname from `tailscale status --json`.
-read -r TS_LOGIN TS_DNS < <(
-  tailscale status --json | python3 -c '
+read_ts_status() {
+  local out
+  out="$(tailscale status --json 2>/dev/null || true)"
+  [[ -n "$out" ]] || { echo "||"; return; }
+  python3 -c '
 import json, sys
-s = json.load(sys.stdin)
+try:
+    s = json.loads(sys.stdin.read())
+except Exception:
+    print("||")
+    sys.exit(0)
+state = s.get("BackendState", "")
 self_node = s.get("Self") or {}
 uid = str(self_node.get("UserID", ""))
 login = (s.get("User") or {}).get(uid, {}).get("LoginName", "")
 dns = self_node.get("DNSName", "").rstrip(".")
-print(login, dns)
-'
-)
+print(f"{state}|{login}|{dns}")
+' <<< "$out"
+}
+
+# Read Tailscale state, login, and MagicDNS hostname; log in if not running.
+IFS='|' read -r TS_STATE TS_LOGIN TS_DNS < <(read_ts_status)
+if [[ "$TS_STATE" != "Running" || -z "$TS_LOGIN" ]]; then
+  echo "Tailscale is not logged in (state: ${TS_STATE:-unknown}). Running 'sudo tailscale up'..."
+  sudo tailscale up
+  IFS='|' read -r TS_STATE TS_LOGIN TS_DNS < <(read_ts_status)
+fi
 
 ALLOW_USER="${TAILDESK_ALLOW_USER:-$TS_LOGIN}"
 if [[ -z "$ALLOW_USER" ]]; then

@@ -19,7 +19,7 @@ sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev
 ./deploy/setup.sh
 ```
 
-Builds `taildesk` if needed, detects your Tailscale login, sets up `/dev/uinput` (`uaccess`), configures `tailscale serve` (and `ufw` if active), starts the `systemd --user` service, and prints your `https://<host>.<tailnet>.ts.net:7443` URL.
+Installs and logs in to Tailscale if needed, builds `taildesk` if needed, detects your Tailscale login, sets up `/dev/uinput` (`uaccess`), configures `tailscale serve` (and `ufw` if active), starts the `systemd --user` service, and prints your `https://<host>.<tailnet>.ts.net:7443` URL.
 
 ## Manual Setup
 
