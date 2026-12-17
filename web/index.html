@@ -990,7 +990,11 @@
       dc = pc.createDataChannel("input");
 
       pc.addTransceiver("video", { direction: "recvonly" });
-      pc.ontrack = (e) => { video.srcObject = e.streams[0]; setStatus("", "connected"); };
+      pc.ontrack = (e) => {
+        video.srcObject = e.streams[0] || new MediaStream([e.track]);
+        video.play().catch(() => {});
+        setStatus("", "connected");
+      };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") setStatus("", "connected");
         else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
@@ -1086,6 +1090,7 @@
       start();
     };
 
+    window.addEventListener("pageshow", (e) => { if (e.persisted) boot(); });
     statusEl.addEventListener("click", start);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     boot();

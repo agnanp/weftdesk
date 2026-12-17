@@ -127,17 +127,17 @@ async fn main() -> Result<()> {
 async fn serve_ui(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Result<Html<&'static str>, StatusCode> {
+) -> Result<([(header::HeaderName, &'static str); 1], Html<&'static str>), StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
-    Ok(Html(INDEX_HTML))
+    Ok(([(header::CACHE_CONTROL, "no-store")], Html(INDEX_HTML)))
 }
 
 async fn serve_hosts_ui(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Result<Html<&'static str>, StatusCode> {
+) -> Result<([(header::HeaderName, &'static str); 1], Html<&'static str>), StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
-    Ok(Html(HOSTS_HTML))
+    Ok(([(header::CACHE_CONTROL, "no-store")], Html(HOSTS_HTML)))
 }
 
 async fn handle_hosts(
@@ -158,17 +158,22 @@ async fn handle_hosts(
     Ok(([(header::CONTENT_TYPE, "application/json")], body))
 }
 
-type StaticResponse = Result<([(header::HeaderName, &'static str); 1], &'static [u8]), StatusCode>;
+type StaticResponse = Result<([(header::HeaderName, &'static str); 2], &'static [u8]), StatusCode>;
 
 fn serve_static(
     content_type: &'static str,
     body: &'static [u8],
 ) -> impl Fn(State<Arc<AppState>>, HeaderMap) -> std::future::Ready<StaticResponse> + Clone {
     move |State(state): State<Arc<AppState>>, headers: HeaderMap| {
-        std::future::ready(
-            verify_tailscale_user(&state.allowed_user, &headers)
-                .map(|()| ([(header::CONTENT_TYPE, content_type)], body)),
-        )
+        std::future::ready(verify_tailscale_user(&state.allowed_user, &headers).map(|()| {
+            (
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                body,
+            )
+        }))
     }
 }
 
@@ -204,7 +209,7 @@ impl Drop for ChangePasswordRequest {
 async fn handle_auth_status(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Result<([(header::HeaderName, &'static str); 1], String), StatusCode> {
+) -> Result<([(header::HeaderName, &'static str); 2], String), StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     let (login_required, authenticated, default_password) = match &state.password_auth {
         Some(auth) => (
@@ -217,7 +222,13 @@ async fn handle_auth_status(
     let body = format!(
         r#"{{"login_required":{login_required},"authenticated":{authenticated},"default_password":{default_password}}}"#
     );
-    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    ))
 }
 
 async fn handle_change_password(
