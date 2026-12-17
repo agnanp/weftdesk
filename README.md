@@ -6,7 +6,7 @@ No open ports, no relay servers, no client app to install. Just a single tiny ho
 
 ## Requirements
 
-- Linux with an **X11** session (Wayland-only sessions only expose XWayland windows)
+- Linux with an **X11** desktop session (Wayland is not supported yet)
 - [Tailscale](https://tailscale.com/download) logged in on host and viewer
 - `python3` (preinstalled on Ubuntu / Debian / Raspberry Pi OS)
 
