@@ -73,7 +73,7 @@ impl VirtualInput {
 
         let device = VirtualDevice::builder()
             .context("failed to open /dev/uinput (check udev rules & input group)")?
-            .name("taildesk-virtual-input")
+            .name("weftdesk-virtual-input")
             .with_keys(&keys)?
             .with_relative_axes(&rel_axes)?
             .with_absolute_axis(&abs_x)?

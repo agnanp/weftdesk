@@ -30,7 +30,7 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: taildesk-${{ matrix.arch }}
+          name: weftdesk-${{ matrix.arch }}
           path: dist/*.deb
 
   release:

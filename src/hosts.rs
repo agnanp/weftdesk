@@ -12,7 +12,7 @@ use tracing::warn;
 
 use crate::auth;
 
-const TAILDESK_PORT: u16 = 7443;
+const WEFTDESK_PORT: u16 = 7443;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct HostEntry {
     pub ip: String,
     pub os: String,
     pub online: bool,
-    pub taildesk: bool,
+    pub weftdesk: bool,
     pub is_self: bool,
     pub url: String,
 }
@@ -63,7 +63,7 @@ pub async fn discover() -> Result<Vec<HostEntry>> {
     }
 
     let mut hosts = parse_tailscale_status(&out.stdout)?;
-    probe_taildesk_peers(&mut hosts).await;
+    probe_weftdesk_peers(&mut hosts).await;
     let known_path = auth::config_path("known_hosts.json");
     let mut known = known_path
         .as_deref()
@@ -88,8 +88,8 @@ fn host_key(host: &HostEntry) -> &str {
     }
 }
 
-/// Records online `TailDesk` hosts in `known`, marks offline remembered hosts as
-/// `TailDesk`, and drops all other Tailnet devices. Returns `true` if `known` grew.
+/// Records online `Weftdesk` hosts in `known`, marks offline remembered hosts as
+/// `Weftdesk`, and drops all other Tailnet devices. Returns `true` if `known` grew.
 fn apply_known_hosts(hosts: &mut Vec<HostEntry>, known: &mut HashSet<String>) -> bool {
     let mut changed = false;
     for host in hosts.iter_mut() {
@@ -97,15 +97,15 @@ fn apply_known_hosts(hosts: &mut Vec<HostEntry>, known: &mut HashSet<String>) ->
         if key.is_empty() {
             continue;
         }
-        if host.taildesk {
+        if host.weftdesk {
             if known.insert(key.to_string()) {
                 changed = true;
             }
         } else if !host.online && known.contains(key) {
-            host.taildesk = true;
+            host.weftdesk = true;
         }
     }
-    hosts.retain(|h| h.taildesk);
+    hosts.retain(|h| h.weftdesk);
     changed
 }
 
@@ -156,7 +156,7 @@ fn node_to_entry(node: PeerNode, is_self: bool) -> HostEntry {
     let url = if host_for_url.is_empty() {
         String::new()
     } else {
-        format!("https://{host_for_url}:{TAILDESK_PORT}")
+        format!("https://{host_for_url}:{WEFTDESK_PORT}")
     };
 
     HostEntry {
@@ -165,13 +165,13 @@ fn node_to_entry(node: PeerNode, is_self: bool) -> HostEntry {
         ip,
         os: node.os,
         online: is_self || node.online,
-        taildesk: is_self,
+        weftdesk: is_self,
         is_self,
         url,
     }
 }
 
-async fn probe_taildesk_peers(hosts: &mut [HostEntry]) {
+async fn probe_weftdesk_peers(hosts: &mut [HostEntry]) {
     let mut set = JoinSet::new();
     for (idx, host) in hosts.iter().enumerate() {
         if host.is_self || !host.online {
@@ -180,7 +180,7 @@ async fn probe_taildesk_peers(hosts: &mut [HostEntry]) {
         let Ok(ip) = host.ip.parse::<IpAddr>() else {
             continue;
         };
-        let addr = SocketAddr::new(ip, TAILDESK_PORT);
+        let addr = SocketAddr::new(ip, WEFTDESK_PORT);
         set.spawn(async move {
             let reachable = tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(addr))
                 .await
@@ -191,15 +191,15 @@ async fn probe_taildesk_peers(hosts: &mut [HostEntry]) {
 
     while let Some(res) = set.join_next().await {
         if let Ok((idx, reachable)) = res {
-            hosts[idx].taildesk = reachable;
+            hosts[idx].weftdesk = reachable;
         }
     }
 }
 
 fn sort_hosts(hosts: &mut [HostEntry]) {
     hosts.sort_by(|a, b| {
-        b.taildesk
-            .cmp(&a.taildesk)
+        b.weftdesk
+            .cmp(&a.weftdesk)
             .then_with(|| b.is_self.cmp(&a.is_self))
             .then_with(|| b.online.cmp(&a.online))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
@@ -243,24 +243,24 @@ mod tests {
             .iter_mut()
             .find(|h| h.name == "pi-lab")
             .unwrap()
-            .taildesk = true;
+            .weftdesk = true;
         sort_hosts(&mut hosts);
 
         assert_eq!(hosts.len(), 3);
         assert_eq!(hosts[0].name, "workstation");
-        assert!(hosts[0].is_self && hosts[0].taildesk);
+        assert!(hosts[0].is_self && hosts[0].weftdesk);
         assert_eq!(hosts[0].dns, "workstation.tailnet.ts.net");
         assert_eq!(hosts[0].url, "https://workstation.tailnet.ts.net:7443");
 
         assert_eq!(hosts[1].name, "pi-lab");
-        assert!(hosts[1].taildesk && !hosts[1].is_self);
+        assert!(hosts[1].weftdesk && !hosts[1].is_self);
 
         assert_eq!(hosts[2].name, "alpha-box");
-        assert!(!hosts[2].online && !hosts[2].taildesk);
+        assert!(!hosts[2].online && !hosts[2].weftdesk);
     }
 
     #[test]
-    fn keeps_only_taildesk_and_remembered_offline_hosts() {
+    fn keeps_only_weftdesk_and_remembered_offline_hosts() {
         let sample = br#"{
             "Self": {
                 "HostName": "workstation",
@@ -301,7 +301,7 @@ mod tests {
 
         let names: Vec<&str> = hosts.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(names, vec!["workstation", "pi-offline"]);
-        assert!(hosts[1].taildesk && !hosts[1].online);
+        assert!(hosts[1].weftdesk && !hosts[1].online);
         assert!(known.contains("workstation.tailnet.ts.net"));
     }
 }

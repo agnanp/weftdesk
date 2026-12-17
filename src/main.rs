@@ -55,10 +55,10 @@ async fn main() -> Result<()> {
 
     let tailscale_ip = detect_tailscale_ipv4().await?;
     // Fail closed: this service grants full keyboard/mouse control of the desktop.
-    let allowed_user = std::env::var("TAILDESK_ALLOW_USER")
+    let allowed_user = std::env::var("WEFTDESK_ALLOW_USER")
         .ok()
         .filter(|u| !u.is_empty())
-        .context("TAILDESK_ALLOW_USER must be set to the permitted Tailscale login")?;
+        .context("WEFTDESK_ALLOW_USER must be set to the permitted Tailscale login")?;
 
     let password_auth = PasswordAuth::load(&allowed_user)?;
     let login_required = password_auth.is_some();
@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
         %tailscale_ip,
         %allowed_user,
         login_required,
-        "Starting taildesk host on {LISTEN_ADDR}"
+        "Starting weftdesk host on {LISTEN_ADDR}"
     );
 
     let state = Arc::new(AppState {
@@ -349,7 +349,7 @@ fn verify_same_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
 
 /// `tailscale serve` overwrites this header for proxied requests. Any local
 /// process can still reach 127.0.0.1:7443 directly and forge it, so only run
-/// taildesk on hosts where local users are trusted.
+/// weftdesk on hosts where local users are trusted.
 fn verify_tailscale_user(expected: &str, headers: &HeaderMap) -> Result<(), StatusCode> {
     let actual = headers
         .get("Tailscale-User-Login")
@@ -362,8 +362,8 @@ fn verify_tailscale_user(expected: &str, headers: &HeaderMap) -> Result<(), Stat
 }
 
 async fn detect_tailscale_ipv4() -> Result<IpAddr> {
-    if let Ok(ip) = std::env::var("TAILDESK_BIND_IP") {
-        return ip.parse().context("invalid TAILDESK_BIND_IP");
+    if let Ok(ip) = std::env::var("WEFTDESK_BIND_IP") {
+        return ip.parse().context("invalid WEFTDESK_BIND_IP");
     }
     let out = tokio::process::Command::new("tailscale")
         .args(["ip", "-4"])

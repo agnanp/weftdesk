@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/target/release/taildesk"
+BIN="$ROOT/target/release/weftdesk"
 
 if ! command -v tailscale >/dev/null 2>&1; then
   if ! command -v curl >/dev/null 2>&1; then
@@ -41,9 +41,9 @@ if [[ "$TS_STATE" != "Running" || -z "$TS_LOGIN" ]]; then
   IFS='|' read -r TS_STATE TS_LOGIN TS_DNS < <(read_ts_status)
 fi
 
-ALLOW_USER="${TAILDESK_ALLOW_USER:-$TS_LOGIN}"
+ALLOW_USER="${WEFTDESK_ALLOW_USER:-$TS_LOGIN}"
 if [[ -z "$ALLOW_USER" ]]; then
-  echo "error: could not detect Tailscale login (is tailscale up?). Set TAILDESK_ALLOW_USER and retry." >&2
+  echo "error: could not detect Tailscale login (is tailscale up?). Set WEFTDESK_ALLOW_USER and retry." >&2
   exit 1
 fi
 
@@ -53,7 +53,7 @@ if [[ ! -x "$BIN" ]]; then
 fi
 
 echo "1/4 Configuring /dev/uinput and DRM/KMS capture helper (sudo required)..."
-sudo cp "$ROOT/deploy/99-taildesk-uinput.rules" /etc/udev/rules.d/
+sudo cp "$ROOT/deploy/99-weftdesk-uinput.rules" /etc/udev/rules.d/
 sudo modprobe uinput
 sudo udevadm control --reload-rules
 sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
@@ -75,12 +75,12 @@ echo "3/4 Exposing HTTPS via tailscale serve..."
 sudo tailscale serve --bg --https=7443 http://127.0.0.1:7443
 
 echo "4/4 Installing binary and starting systemd user service..."
-install -Dm755 "$BIN" "$HOME/.local/bin/taildesk"
+install -Dm755 "$BIN" "$HOME/.local/bin/weftdesk"
 mkdir -p "$HOME/.config/systemd/user"
 
 # Optional browser login credentials (saved with 0600 permissions)
-AUTH_USER="${TAILDESK_USERNAME:-}"
-AUTH_PASS="${TAILDESK_PASSWORD:-}"
+AUTH_USER="${WEFTDESK_USERNAME:-}"
+AUTH_PASS="${WEFTDESK_PASSWORD:-}"
 if [[ -t 0 && -z "$AUTH_PASS" ]]; then
   read -r -p "Browser login username [${USER}]: " AUTH_USER
   AUTH_USER="${AUTH_USER:-$USER}"
@@ -88,25 +88,25 @@ if [[ -t 0 && -z "$AUTH_PASS" ]]; then
   echo
 fi
 
-SERVICE_FILE="$HOME/.config/systemd/user/taildesk.service"
+SERVICE_FILE="$HOME/.config/systemd/user/weftdesk.service"
 sed \
-  -e "s|^Environment=TAILDESK_ALLOW_USER=.*|Environment=TAILDESK_ALLOW_USER=$ALLOW_USER|" \
+  -e "s|^Environment=WEFTDESK_ALLOW_USER=.*|Environment=WEFTDESK_ALLOW_USER=$ALLOW_USER|" \
   -e "s|^Environment=DISPLAY=.*|Environment=DISPLAY=${DISPLAY:-:0}|" \
   -e "s|^Environment=XAUTHORITY=.*|Environment=XAUTHORITY=${XAUTHORITY:-%h/.Xauthority}|" \
-  "$ROOT/deploy/taildesk.service" > "$SERVICE_FILE"
+  "$ROOT/deploy/weftdesk.service" > "$SERVICE_FILE"
 
 if [[ -n "$AUTH_PASS" ]]; then
   AUTH_USER="${AUTH_USER:-$USER}" AUTH_PASS="$AUTH_PASS" SERVICE_FILE="$SERVICE_FILE" python3 -c '
 import os
 def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
 with open(os.environ["SERVICE_FILE"], "r+") as f:
-    lines = [l for l in f if not l.startswith(("#Environment=TAILDESK_USERNAME=", "#Environment=TAILDESK_PASSWORD=", "Environment=TAILDESK_USERNAME=", "Environment=TAILDESK_PASSWORD="))]
+    lines = [l for l in f if not l.startswith(("#Environment=WEFTDESK_USERNAME=", "#Environment=WEFTDESK_PASSWORD=", "Environment=WEFTDESK_USERNAME=", "Environment=WEFTDESK_PASSWORD="))]
     out = []
     for l in lines:
         out.append(l)
-        if l.startswith("Environment=TAILDESK_ALLOW_USER="):
-            out.append(f"Environment=\"TAILDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
-            out.append(f"Environment=\"TAILDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+        if l.startswith("Environment=WEFTDESK_ALLOW_USER="):
+            out.append(f"Environment=\"WEFTDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
+            out.append(f"Environment=\"WEFTDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
     f.seek(0)
     f.writelines(out)
     f.truncate()
@@ -115,11 +115,11 @@ with open(os.environ["SERVICE_FILE"], "r+") as f:
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable taildesk.service
-systemctl --user restart taildesk.service
+systemctl --user enable weftdesk.service
+systemctl --user restart weftdesk.service
 
 echo
-echo "TailDesk is running for $ALLOW_USER."
+echo "Weftdesk is running for $ALLOW_USER."
 if [[ -n "$TS_DNS" ]]; then
   echo "Open: https://$TS_DNS:7443"
 else

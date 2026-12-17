@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0d0d0d" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <title>TailDesk</title>
+  <title>Weftdesk</title>
   <style>
     :root {
       color-scheme: dark;
@@ -15,7 +15,7 @@
       --border: rgba(255, 255, 255, 0.12);
       --text: #f4f4f5;
       --muted: #a1a1aa;
-      --accent: #38bdf8;
+      --accent: #ff5a20;
       --ok: #22c55e;
       --warn: #f59e0b;
       --err: #ef4444;
@@ -108,7 +108,7 @@
     .hud button:hover, .hud .hud-link:hover, .keybar button:hover { background: rgba(255, 255, 255, 0.1); }
     .hud button:active, .hud .hud-link:active, .keybar button:active { background: rgba(255, 255, 255, 0.18); }
     .hud button[aria-pressed="true"], .keybar button[aria-pressed="true"] {
-      background: rgba(56, 189, 248, 0.24);
+      background: rgba(255, 90, 32, 0.24);
       color: var(--accent);
     }
     .hud button:focus-visible, .hud .hud-link:focus-visible, .keybar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -355,7 +355,7 @@
       <div class="login-header">
         <img src="/icon.svg" alt="" aria-hidden="true" />
         <div>
-          <h1>TailDesk</h1>
+          <h1>Weftdesk</h1>
           <p class="login-sub">Sign in to control this desktop</p>
         </div>
       </div>
@@ -467,7 +467,7 @@
       { id: "point", label: "Point" },
       { id: "drag", label: "Drag" },
     ];
-    let modeIdx = Math.max(0, MODES.findIndex((m) => m.id === localStorage.getItem("taildesk_mode")));
+    let modeIdx = Math.max(0, MODES.findIndex((m) => m.id === localStorage.getItem("weftdesk_mode")));
     const currentMode = () => MODES[modeIdx].id;
     const syncModeUi = () => { btnMode.textContent = MODES[modeIdx].label; };
     syncModeUi();
@@ -574,7 +574,7 @@
     btnMenu.addEventListener("click", () => setMenuOpen(hudActions.hidden));
     btnMode.addEventListener("click", () => {
       modeIdx = (modeIdx + 1) % MODES.length;
-      localStorage.setItem("taildesk_mode", currentMode());
+      localStorage.setItem("weftdesk_mode", currentMode());
       syncModeUi();
     });
     btnZin.addEventListener("click", () => setZoom(zoom + 0.5));

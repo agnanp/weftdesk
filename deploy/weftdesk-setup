@@ -18,9 +18,9 @@ print(login, dns)
 '
 )
 
-ALLOW_USER="${TAILDESK_ALLOW_USER:-$TS_LOGIN}"
+ALLOW_USER="${WEFTDESK_ALLOW_USER:-$TS_LOGIN}"
 if [[ -z "$ALLOW_USER" ]]; then
-  echo "error: could not detect Tailscale login (is tailscale up?). Set TAILDESK_ALLOW_USER and retry." >&2
+  echo "error: could not detect Tailscale login (is tailscale up?). Set WEFTDESK_ALLOW_USER and retry." >&2
   exit 1
 fi
 
@@ -34,9 +34,9 @@ fi
 echo "2/3 Exposing HTTPS via tailscale serve..."
 sudo tailscale serve --bg --https=7443 http://127.0.0.1:7443
 
-echo "3/3 Configuring and starting taildesk.service..."
-AUTH_USER="${TAILDESK_USERNAME:-}"
-AUTH_PASS="${TAILDESK_PASSWORD:-}"
+echo "3/3 Configuring and starting weftdesk.service..."
+AUTH_USER="${WEFTDESK_USERNAME:-}"
+AUTH_PASS="${WEFTDESK_PASSWORD:-}"
 if [[ -z "$AUTH_PASS" && -r /dev/tty ]]; then
   read -r -p "Browser login username [${USER}]: " AUTH_USER </dev/tty || true
   AUTH_USER="${AUTH_USER:-$USER}"
@@ -44,7 +44,7 @@ if [[ -z "$AUTH_PASS" && -r /dev/tty ]]; then
   echo >/dev/tty
 fi
 
-OVERRIDE_DIR="$HOME/.config/systemd/user/taildesk.service.d"
+OVERRIDE_DIR="$HOME/.config/systemd/user/weftdesk.service.d"
 OVERRIDE_FILE="$OVERRIDE_DIR/override.conf"
 mkdir -p "$OVERRIDE_DIR"
 
@@ -59,24 +59,24 @@ import os
 def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
 lines = [
     "[Service]\n",
-    f"Environment=\"TAILDESK_ALLOW_USER={esc(os.environ[\"ALLOW_USER\"])}\"\n",
+    f"Environment=\"WEFTDESK_ALLOW_USER={esc(os.environ[\"ALLOW_USER\"])}\"\n",
     f"Environment=\"DISPLAY={esc(os.environ[\"DISP\"])}\"\n",
     f"Environment=\"XAUTHORITY={esc(os.environ[\"XAUTH\"])}\"\n",
 ]
 if os.environ["AUTH_PASS"]:
-    lines.append(f"Environment=\"TAILDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
-    lines.append(f"Environment=\"TAILDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+    lines.append(f"Environment=\"WEFTDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
+    lines.append(f"Environment=\"WEFTDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
 with open(os.environ["OVERRIDE_FILE"], "w") as f:
     f.writelines(lines)
 '
 chmod 600 "$OVERRIDE_FILE"
 
 systemctl --user daemon-reload
-systemctl --user enable taildesk.service
-systemctl --user restart taildesk.service
+systemctl --user enable weftdesk.service
+systemctl --user restart weftdesk.service
 
 echo
-echo "TailDesk is running for $ALLOW_USER."
+echo "Weftdesk is running for $ALLOW_USER."
 if [[ -n "$TS_DNS" ]]; then
   echo "Open: https://$TS_DNS:7443"
 else

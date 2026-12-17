@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${TAILDESK_REPO:-agnanp/taildesk}"
+REPO="${WEFTDESK_REPO:-agnanp/weftdesk}"
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
   amd64|arm64) ;;
@@ -34,7 +34,7 @@ trap 'rm -f "$TMP_DEB"' EXIT
 echo "Downloading $DEB_URL..."
 curl -fsSL "$DEB_URL" -o "$TMP_DEB"
 
-echo "Installing taildesk package (sudo required)..."
+echo "Installing weftdesk package (sudo required)..."
 sudo apt-get install -y "$TMP_DEB"
 
-exec taildesk-setup
+exec weftdesk-setup

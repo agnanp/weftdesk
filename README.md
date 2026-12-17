@@ -1,4 +1,4 @@
-# TailDesk
+# Weftdesk
 
 Your Linux desktop, right in your browser — on a laptop or your phone, from anywhere on your private Tailscale network.
 
@@ -15,10 +15,10 @@ No open ports, no relay servers, no client app to install. Just a single tiny ho
 ### Option 1: One-command install (Ubuntu / Debian / Raspberry Pi OS)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/agnanp/taildesk/main/deploy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/agnanp/weftdesk/main/deploy/install.sh | bash
 ```
 
-Downloads the `.deb` for your architecture (`amd64` or `arm64`), installs it, configures `/dev/uinput` (`uaccess`) and `tailscale serve`, prompts for an optional browser password, and starts `taildesk.service`.
+Downloads the `.deb` for your architecture (`amd64` or `arm64`), installs it, configures `/dev/uinput` (`uaccess`) and `tailscale serve`, prompts for an optional browser password, and starts `weftdesk.service`.
 
 ### Option 2: Build `.deb` locally
 
@@ -27,8 +27,8 @@ sudo apt update
 sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev libdrm-dev libseccomp-dev libcap-dev
 
 ./deploy/build-deb.sh
-sudo apt install ./dist/taildesk_0.1.0_$(dpkg --print-architecture).deb
-taildesk-setup
+sudo apt install ./dist/weftdesk_0.1.0_$(dpkg --print-architecture).deb
+weftdesk-setup
 ```
 
 ### Option 3: Quick setup from source
@@ -44,12 +44,13 @@ taildesk-setup
    - **Touch modes (Menu):** Trackpad (default, with double-tap & hold to drag), Point, or Drag.
    - **Gestures:** 2-finger pinch to zoom (100%–400%), 2-finger drag to pan (or scroll at 100%), 2-finger tap to right-click.
    - **Keyboard & Keys:** tap `⌨` for Android keyboard + special keys (`Ctrl`, `Alt`, `Super`, `Esc`, `Tab`, arrows), or **Paste** to type from clipboard.
-3. **Password:** set during setup or change anytime via **Menu → Password** (stored as Argon2id hash in `~/.config/taildesk/auth.json`, mode `0600`).
+3. **Password:** set during setup or change anytime via **Menu → Password** (stored as Argon2id hash in `~/.config/weftdesk/auth.json`, mode `0600`).
+4. **Multiple hosts:** open **Menu → Hosts** (or `https://<host>.<tailnet>.ts.net:7443/hosts`) to auto-discover Weftdesk hosts on your tailnet, including previously seen offline hosts.
 
 ## Useful Commands
 
 ```bash
-systemctl --user status taildesk.service       # check status
-journalctl --user -u taildesk.service -f       # view logs (set RUST_LOG=taildesk=debug for verbose)
-taildesk-setup                                 # reconfigure Tailscale serve / password
+systemctl --user status weftdesk.service       # check status
+journalctl --user -u weftdesk.service -f       # view logs (set RUST_LOG=weftdesk=debug for verbose)
+weftdesk-setup                                 # reconfigure Tailscale serve / password
 ```

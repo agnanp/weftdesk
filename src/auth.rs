@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, header};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-const COOKIE_NAME: &str = "taildesk_session";
+const COOKIE_NAME: &str = "weftdesk_session";
 const MAX_SESSIONS: usize = 8;
 pub const MIN_PASSWORD_LEN: usize = 4;
 
@@ -36,8 +36,8 @@ pub struct PasswordAuth {
 }
 
 impl PasswordAuth {
-    /// Loads credentials from `~/.config/taildesk/auth.json` if present,
-    /// otherwise hashes `TAILDESK_PASSWORD` from the environment.
+    /// Loads credentials from `~/.config/weftdesk/auth.json` if present,
+    /// otherwise hashes `WEFTDESK_PASSWORD` from the environment.
     pub fn load(default_user: &str) -> Result<Option<Self>> {
         let config_path = config_path("auth.json");
         if let Some(path) = &config_path
@@ -46,17 +46,17 @@ impl PasswordAuth {
             return Self::load_from_path(path.clone()).map(Some);
         }
 
-        let Some(password) = std::env::var("TAILDESK_PASSWORD")
+        let Some(password) = std::env::var("WEFTDESK_PASSWORD")
             .ok()
             .filter(|p| !p.is_empty())
         else {
             return Ok(None);
         };
-        let username = std::env::var("TAILDESK_USERNAME")
+        let username = std::env::var("WEFTDESK_USERNAME")
             .ok()
             .filter(|u| !u.is_empty())
             .unwrap_or_else(|| default_user.to_string());
-        let is_default = matches!(password.as_str(), "change-me" | "taildesk" | "admin");
+        let is_default = matches!(password.as_str(), "change-me" | "weftdesk" | "admin");
         let password_hash = hash_password(&password)?;
         Ok(Some(Self {
             creds: Mutex::new(Credentials {
@@ -205,12 +205,12 @@ pub fn config_path(filename: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("taildesk").join(filename))
+    Some(base.join("weftdesk").join(filename))
 }
 
 fn save_credentials(path: &Path, creds: &Credentials) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).context("failed to create taildesk config directory")?;
+        fs::create_dir_all(parent).context("failed to create weftdesk config directory")?;
     }
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(creds)?;
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(tok.len(), 64);
         let headers = with_cookie(&format!("other=1; {COOKIE_NAME}={tok}"));
         assert!(a.is_authenticated(&headers));
-        assert!(!a.is_authenticated(&with_cookie("taildesk_session=bad")));
+        assert!(!a.is_authenticated(&with_cookie("weftdesk_session=bad")));
         a.revoke(&headers);
         assert!(!a.is_authenticated(&headers));
     }
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn saves_reloads_and_rejects_corrupt_auth_file() {
-        let dir = std::env::temp_dir().join(format!("taildesk-auth-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("weftdesk-auth-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("auth.json");
 
