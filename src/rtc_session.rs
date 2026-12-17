@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tracing::{debug, info, warn};
 
-use crate::capture::{CaptureBackend, X11Backend};
+use crate::capture;
 use crate::encoder::{EncodedFrame, OpenH264Encoder, VideoEncoder};
 use crate::input::{InputMsg, VirtualInput};
 use crate::pipeline::{self, FPS, Pipeline};
@@ -35,7 +35,7 @@ pub async fn start_session(
     offer_sdp: String,
 ) -> Result<(String, AbortHandle)> {
     let vinput = VirtualInput::new()?;
-    let capture: Box<dyn CaptureBackend> = Box::new(X11Backend::connect()?);
+    let capture = capture::connect_best()?;
     #[allow(
         clippy::cast_precision_loss,
         reason = "30 fps is exactly representable"

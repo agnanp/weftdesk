@@ -52,11 +52,17 @@ if [[ ! -x "$BIN" ]]; then
   (cd "$ROOT" && cargo build --release --locked)
 fi
 
-echo "1/4 Configuring /dev/uinput access (sudo required)..."
+echo "1/4 Configuring /dev/uinput and DRM/KMS capture helper (sudo required)..."
 sudo cp "$ROOT/deploy/99-taildesk-uinput.rules" /etc/udev/rules.d/
 sudo modprobe uinput
 sudo udevadm control --reload-rules
 sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
+
+HELPER="$(find "$ROOT/target/release/build" -path '*/libdrmtap-sys-*/out/drmtap-helper' -type f 2>/dev/null | head -n 1 || true)"
+if [[ -n "$HELPER" ]]; then
+  sudo install -Dm755 "$HELPER" /usr/libexec/drmtap-helper
+  sudo setcap cap_sys_admin+ep /usr/libexec/drmtap-helper
+fi
 
 if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
   echo "2/4 Allowing WebRTC UDP on tailscale0 in ufw..."

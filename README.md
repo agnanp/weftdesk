@@ -6,7 +6,7 @@ No open ports, no relay servers, no client app to install. Just a single tiny ho
 
 ## Requirements
 
-- Linux with an **X11** desktop session (Wayland is not supported yet)
+- Linux desktop — works on **Wayland** (GNOME, KDE, Raspberry Pi OS `labwc`), **X11**, and login screens
 - [Tailscale](https://tailscale.com/download) logged in on host and viewer
 - `python3` (preinstalled on Ubuntu / Debian / Raspberry Pi OS)
 
@@ -24,7 +24,7 @@ Downloads the `.deb` for your architecture (`amd64` or `arm64`), installs it, co
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev
+sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev libdrm-dev libseccomp-dev libcap-dev
 
 ./deploy/build-deb.sh
 sudo apt install ./dist/taildesk_0.1.0_$(dpkg --print-architecture).deb

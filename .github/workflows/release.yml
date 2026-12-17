@@ -24,7 +24,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config nasm
+          sudo apt-get install -y build-essential cmake pkg-config nasm libdrm-dev libseccomp-dev libcap-dev
       - name: Build .deb
         run: ./deploy/build-deb.sh
       - name: Upload .deb artifact

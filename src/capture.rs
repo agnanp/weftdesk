@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, bail, ensure};
-use tracing::warn;
+use libdrmtap::DrmTap;
+use tracing::{info, warn};
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes;
 use x11rb::protocol::xproto::{self, ImageFormat, ImageOrder, Window};
 use x11rb::rust_connection::RustConnection;
 
-/// One captured frame in X11's native byte order (B, G, R, unused) per pixel.
+/// One captured frame in native little-endian BGRX/BGRA byte order.
 /// Kept as BGRA end to end so no per-pixel swap is needed before encoding.
 pub struct RawFrame {
     pub width: u32,
@@ -15,6 +16,100 @@ pub struct RawFrame {
 
 pub trait CaptureBackend: Send {
     fn capture_frame(&mut self) -> Result<RawFrame>;
+}
+
+/// Tries kernel DRM/KMS (`libdrmtap`) first — works across Wayland, X11, `labwc`,
+/// and login screens with no permission prompts — then falls back to `X11Backend`.
+pub fn connect_best() -> Result<Box<dyn CaptureBackend>> {
+    match DrmTapBackend::connect() {
+        Ok(drm) => {
+            info!("Capture backend: DRM/KMS (libdrmtap)");
+            Ok(Box::new(drm))
+        }
+        Err(drm_err) => {
+            warn!("DRM/KMS capture unavailable ({drm_err:#}); falling back to X11");
+            let x11 = X11Backend::connect()
+                .with_context(|| format!("both DRM/KMS ({drm_err:#}) and X11 capture failed"))?;
+            info!("Capture backend: X11 (x11rb)");
+            Ok(Box::new(x11))
+        }
+    }
+}
+
+/// Kernel-level DRM/KMS framebuffer capture via `libdrmtap`.
+/// Works on Wayland (GNOME/KDE/labwc), X11, and login screens without `PipeWire`.
+pub struct DrmTapBackend {
+    tap: DrmTap,
+}
+
+impl DrmTapBackend {
+    pub fn connect() -> Result<Self> {
+        let mut tap = DrmTap::open(None).context("failed to open DRM/KMS capture device")?;
+        // Verify at least one frame can be grabbed (catches missing drmtap-helper early).
+        let _ = tap
+            .grab_mapped()
+            .context("DRM/KMS test grab failed (is /usr/libexec/drmtap-helper installed with cap_sys_admin?)")?;
+        Ok(Self { tap })
+    }
+}
+
+impl CaptureBackend for DrmTapBackend {
+    fn capture_frame(&mut self) -> Result<RawFrame> {
+        let frame = self.tap.grab_mapped().context("DRM/KMS grab failed")?;
+        let src = frame
+            .data()
+            .context("DRM/KMS frame has no mapped pixel data")?;
+
+        // H.264 4:2:0 needs even dimensions.
+        let width = usize::try_from(frame.width() & !1)?;
+        let height = usize::try_from(frame.height() & !1)?;
+        let stride = usize::try_from(frame.stride())?;
+        let row_bytes = width * 4;
+        ensure!(
+            stride >= row_bytes,
+            "DRM stride {stride} < row bytes {row_bytes}"
+        );
+        ensure!(
+            src.len() >= stride * height,
+            "DRM buffer {} smaller than {stride}x{height}",
+            src.len()
+        );
+
+        let mut bgra = pack_rows(src, width, height, stride);
+
+        if let Ok(cursor) = self.tap.get_cursor()
+            && cursor.visible()
+            && let Some(pixels) = cursor.pixels()
+        {
+            let sprite = CursorSprite {
+                x: cursor.x(),
+                y: cursor.y(),
+                width: usize::try_from(cursor.width()).unwrap_or(0),
+                argb: pixels,
+            };
+            composite_cursor(&mut bgra, width, height, &sprite);
+        }
+
+        Ok(RawFrame {
+            width: u32::try_from(width)?,
+            height: u32::try_from(height)?,
+            bgra,
+        })
+    }
+}
+
+/// Copies a possibly row-padded BGRA buffer into a tightly packed `width * height * 4` Vec.
+fn pack_rows(src: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
+    let row_bytes = width * 4;
+    if stride == row_bytes {
+        return src[..row_bytes * height].to_vec();
+    }
+    let mut out = Vec::with_capacity(row_bytes * height);
+    for row in 0..height {
+        let start = row * stride;
+        out.extend_from_slice(&src[start..start + row_bytes]);
+    }
+    out
 }
 
 /// Captures the whole X11 root window (all monitors), matching the uinput
@@ -32,8 +127,8 @@ impl X11Backend {
     pub fn connect() -> Result<Self> {
         if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") {
             warn!(
-                "Wayland session detected: only XWayland windows are visible. \
-                 Log in with an X11 session for full capture."
+                "Wayland session detected with X11 fallback: only XWayland windows are visible. \
+                 Install /usr/libexec/drmtap-helper with cap_sys_admin for full Wayland capture."
             );
         }
 
@@ -61,16 +156,6 @@ impl X11Backend {
         }
 
         Ok(Self { conn, root, cursor })
-    }
-
-    fn cursor_sprite(&self) -> Result<CursorSprite> {
-        let c = xfixes::get_cursor_image(&self.conn)?.reply()?;
-        Ok(CursorSprite {
-            x: i32::from(c.x) - i32::from(c.xhot),
-            y: i32::from(c.y) - i32::from(c.yhot),
-            width: usize::from(c.width),
-            argb: c.cursor_image,
-        })
     }
 }
 
@@ -100,11 +185,18 @@ impl CaptureBackend for X11Backend {
             bgra.len()
         );
 
-        if self.cursor {
-            // A cursor read failing (e.g. mid-switch) just means one frame without it.
-            if let Ok(sprite) = self.cursor_sprite() {
-                composite_cursor(&mut bgra, w, h, &sprite);
-            }
+        if self.cursor
+            && let Some(c) = xfixes::get_cursor_image(&self.conn)
+                .ok()
+                .and_then(|ck| ck.reply().ok())
+        {
+            let sprite = CursorSprite {
+                x: i32::from(c.x) - i32::from(c.xhot),
+                y: i32::from(c.y) - i32::from(c.yhot),
+                width: usize::from(c.width),
+                argb: &c.cursor_image,
+            };
+            composite_cursor(&mut bgra, w, h, &sprite);
         }
 
         Ok(RawFrame {
@@ -115,16 +207,16 @@ impl CaptureBackend for X11Backend {
     }
 }
 
-/// Cursor sprite as `XFixes` reports it: premultiplied ARGB, positioned by its top-left corner.
-struct CursorSprite {
+/// Premultiplied ARGB cursor sprite positioned by its top-left corner.
+struct CursorSprite<'a> {
     x: i32,
     y: i32,
     width: usize,
-    argb: Vec<u32>,
+    argb: &'a [u32],
 }
 
 /// Alpha-blends the premultiplied sprite onto a BGRA frame, clipping at the edges.
-fn composite_cursor(bgra: &mut [u8], width: usize, height: usize, sprite: &CursorSprite) {
+fn composite_cursor(bgra: &mut [u8], width: usize, height: usize, sprite: &CursorSprite<'_>) {
     if sprite.width == 0 {
         return;
     }
@@ -171,13 +263,26 @@ mod tests {
     }
 
     #[test]
+    fn pack_rows_strips_stride_padding() {
+        // 2x2 image (8 bytes/row) stored with stride 12 (4 padding bytes/row)
+        let src = [
+            1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, // row 0 + pad
+            9, 10, 11, 12, 13, 14, 15, 16, 88, 88, 88, 88, // row 1 + pad
+        ];
+        assert_eq!(
+            pack_rows(&src, 2, 2, 12),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        );
+    }
+
+    #[test]
     fn opaque_cursor_pixel_overwrites_frame() {
         let mut frame = vec![9u8; 4 * 2 * 4]; // 4x2
         let sprite = CursorSprite {
             x: 1,
             y: 0,
             width: 1,
-            argb: vec![0xFFFF_0000],
+            argb: &[0xFFFF_0000],
         }; // red
         composite_cursor(&mut frame, 4, 2, &sprite);
         assert_eq!(frame[4..7], [0, 0, 255]); // B, G, R at (1, 0)
@@ -191,7 +296,7 @@ mod tests {
             x: 0,
             y: 0,
             width: 1,
-            argb: vec![0x8000_0000],
+            argb: &[0x8000_0000],
         }; // premultiplied black, a=128
         composite_cursor(&mut frame, 2, 2, &sprite);
         assert_eq!(frame[0..3], [127, 127, 127]);
@@ -204,7 +309,7 @@ mod tests {
             x: -1,
             y: 1,
             width: 2,
-            argb: vec![0xFFFF_FFFF; 4],
+            argb: &[0xFFFF_FFFF; 4],
         };
         composite_cursor(&mut frame, 2, 2, &sprite);
         assert_eq!(frame[8..11], [255, 255, 255]); // (0, 1) is the one visible pixel

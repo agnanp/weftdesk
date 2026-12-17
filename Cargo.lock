@@ -786,6 +786,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libdrmtap"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84708e549bcf23e1d34d455ba54865a02412b58f277dbaf3167c2a2e46dda94a"
+dependencies = [
+ "libc",
+ "libdrmtap-sys",
+]
+
+[[package]]
+name = "libdrmtap-sys"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f94f4eee7cd34a79f23f9fbfb1bf9a8804c95b3621baa988eae78fbf0267229"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1424,6 +1444,7 @@ dependencies = [
  "axum",
  "evdev",
  "getrandom 0.4.4",
+ "libdrmtap",
  "openh264",
  "serde",
  "serde_json",

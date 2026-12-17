@@ -11,6 +11,12 @@ if [[ ! -x "$BIN" ]]; then
   (cd "$ROOT" && cargo build --release --locked)
 fi
 
+HELPER="$(find "$ROOT/target/release/build" -path '*/libdrmtap-sys-*/out/drmtap-helper' -type f | head -n 1)"
+if [[ -z "$HELPER" ]]; then
+  echo "error: drmtap-helper not found in target/release/build (rebuild with cargo build --release)" >&2
+  exit 1
+fi
+
 STAGE="$(mktemp -d)"
 chmod 755 "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
@@ -18,10 +24,12 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/bin" \
+  "$STAGE/usr/libexec" \
   "$STAGE/etc/udev/rules.d" \
   "$STAGE/usr/lib/systemd/user"
 
 install -Dm755 "$BIN" "$STAGE/usr/bin/taildesk"
+install -Dm755 "$HELPER" "$STAGE/usr/libexec/drmtap-helper"
 install -Dm755 "$ROOT/deploy/taildesk-setup" "$STAGE/usr/bin/taildesk-setup"
 install -Dm644 "$ROOT/deploy/99-taildesk-uinput.rules" "$STAGE/etc/udev/rules.d/99-taildesk-uinput.rules"
 
@@ -35,7 +43,7 @@ Version: $VERSION
 Section: net
 Priority: optional
 Architecture: $ARCH
-Depends: python3
+Depends: python3, libdrm2, libseccomp2, libcap2, libcap2-bin
 Recommends: tailscale
 Maintainer: agnanp <https://github.com/agnanp/taildesk>
 Description: Clean-room Apache-2.0 remote desktop host over Tailscale and WebRTC
@@ -50,6 +58,9 @@ modprobe uinput 2>/dev/null || true
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules 2>/dev/null || true
   udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+fi
+if command -v setcap >/dev/null 2>&1 && [ -x /usr/libexec/drmtap-helper ]; then
+  setcap cap_sys_admin+ep /usr/libexec/drmtap-helper 2>/dev/null || true
 fi
 echo "TailDesk installed. Run 'taildesk-setup' as your desktop user to finish setup."
 EOF
