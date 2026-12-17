@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="web/icon.svg" alt="Weftdesk logo" width="72" height="72" />
+</p>
+
 # Weftdesk
 
 Your Linux desktop, right in your browser — on a laptop or your phone, from anywhere on your private Tailscale network.
@@ -8,7 +12,6 @@ No open ports, no relay servers, no client app to install. Just a single tiny ho
 
 - Linux desktop — works on **Wayland** (GNOME, KDE, Raspberry Pi OS `labwc`), **X11**, and login screens
 - [Tailscale](https://tailscale.com/download) logged in on host and viewer
-- `python3` (preinstalled on Ubuntu / Debian / Raspberry Pi OS)
 
 ## Install
 
