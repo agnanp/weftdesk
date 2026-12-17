@@ -27,7 +27,7 @@ Downloads the `.deb` for your architecture (`amd64` or `arm64`), installs it, co
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev libdrm-dev libseccomp-dev libcap-dev
+sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev libdrm-dev libegl-dev libgles-dev libseccomp-dev libcap-dev
 
 ./deploy/build-deb.sh
 sudo apt install ./dist/weftdesk_0.1.0_$(dpkg --print-architecture).deb
