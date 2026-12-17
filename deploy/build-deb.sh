@@ -11,7 +11,7 @@ if [[ ! -x "$BIN" ]]; then
   (cd "$ROOT" && cargo build --release --locked)
 fi
 
-HELPER="$(find "$ROOT/target/release/build" -path '*/libdrmtap-sys-*/out/drmtap-helper' -type f | head -n 1)"
+HELPER="$(find "$ROOT/target/release/build" -name 'drmtap-helper' -type f | head -n 1)"
 if [[ -z "$HELPER" ]]; then
   echo "error: drmtap-helper not found in target/release/build (rebuild with cargo build --release)" >&2
   exit 1

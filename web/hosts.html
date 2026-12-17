@@ -84,7 +84,7 @@
       color: var(--text);
       font: 400 0.9375rem/1 system-ui, -apple-system, sans-serif;
     }
-    .search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn:focus-visible, a.card:focus-visible, .search:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     .status {
       color: var(--muted);
@@ -159,6 +159,10 @@
       background: rgba(161, 161, 170, 0.16);
       color: var(--muted);
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .card { transition: none; }
+    }
   </style>
 </head>
 <body>
@@ -171,8 +175,8 @@
       </div>
     </header>
 
-    <input id="search" class="search" type="search" placeholder="Filter by name, DNS, IP, or OS…" autocomplete="off" />
-    <p id="status" class="status">Discovering Tailscale hosts…</p>
+    <input id="search" class="search" type="search" aria-label="Filter hosts" placeholder="Filter by name, DNS, IP, or OS…" enterkeyhint="search" autocomplete="off" />
+    <p id="status" class="status" role="status" aria-live="polite">Discovering Tailscale hosts…</p>
 
     <section id="sec-weftdesk" hidden>
       <div id="grid-weftdesk" class="grid"></div>

@@ -58,7 +58,7 @@ sudo modprobe uinput
 sudo udevadm control --reload-rules
 sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 
-HELPER="$(find "$ROOT/target/release/build" -path '*/libdrmtap-sys-*/out/drmtap-helper' -type f 2>/dev/null | head -n 1 || true)"
+HELPER="$(find "$ROOT/target/release/build" -name 'drmtap-helper' -type f 2>/dev/null | head -n 1 || true)"
 if [[ -n "$HELPER" ]]; then
   sudo install -Dm755 "$HELPER" /usr/libexec/drmtap-helper
   sudo setcap cap_sys_admin+ep /usr/libexec/drmtap-helper
