@@ -1,6 +1,8 @@
 # TailDesk
 
-Remote desktop host for Linux (X11) over Tailscale and WebRTC (`str0m`, OpenH264, `x11rb`, `uinput`) with an embedded PWA viewer for desktop and Android.
+Your Linux desktop, right in your browser — on a laptop or your phone, from anywhere on your private Tailscale network.
+
+No open ports, no relay servers, no client app to install. Just a single tiny host service and an installable web app built for both desktop and touchscreens.
 
 ## Requirements
 
