@@ -1,66 +1,57 @@
-# taildesk
+# TailDesk
 
-Clean-room Apache-2.0 remote desktop host for Linux (X11) over Tailscale and WebRTC (`str0m`, OpenH264, `x11rb`, `uinput`).
+Clean-room Apache-2.0 remote desktop host for Linux (X11) over Tailscale and WebRTC (`str0m`, OpenH264, `x11rb`, `uinput`) with an embedded PWA viewer for desktop and Android.
 
 ## Requirements
 
-- Linux with an X11 session (Wayland-only sessions only expose XWayland windows)
-- Tailscale logged in on host and viewer
-- System build packages (Ubuntu / Raspberry Pi OS):
+- Linux with an **X11** session (Wayland-only sessions only expose XWayland windows)
+- [Tailscale](https://tailscale.com/download) logged in on host and viewer
+- `python3` (preinstalled on Ubuntu / Debian / Raspberry Pi OS)
+
+## Install
+
+### Option 1: One-command install (Ubuntu / Debian / Raspberry Pi OS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agnanp/taildesk/main/deploy/install.sh | bash
+```
+
+Downloads the `.deb` for your architecture (`amd64` or `arm64`), installs it, configures `/dev/uinput` (`uaccess`) and `tailscale serve`, prompts for an optional browser password, and starts `taildesk.service`.
+
+### Option 2: Build `.deb` locally
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev
+
+./deploy/build-deb.sh
+sudo apt install ./dist/taildesk_0.1.0_$(dpkg --print-architecture).deb
+taildesk-setup
 ```
 
-## Quick Setup (Recommended)
+### Option 3: Quick setup from source
 
 ```bash
 ./deploy/setup.sh
 ```
 
-Installs and logs in to Tailscale if needed, builds `taildesk` if needed, detects your Tailscale login, sets up `/dev/uinput` (`uaccess`), configures `tailscale serve` (and `ufw` if active), starts the `systemd --user` service, and prints your `https://<host>.<tailnet>.ts.net:7443` URL.
+## Usage
 
-## Manual Setup
+1. Open the URL printed by setup (`https://<host>.<tailnet>.ts.net:7443`) in any browser on your tailnet.
+2. **Android PWA:** Chrome menu (`⋮`) → **Install app** for fullscreen mode.
+   - **Touch modes (Menu):** Trackpad (default, with double-tap & hold to drag), Point, or Drag.
+   - **Gestures:** 2-finger pinch to zoom (100%–400%), 2-finger drag to pan (or scroll at 100%), 2-finger tap to right-click.
+   - **Keyboard & Keys:** tap `⌨` for Android keyboard + special keys (`Ctrl`, `Alt`, `Super`, `Esc`, `Tab`, arrows), or **Paste** to type from clipboard.
+3. **Password:** set during setup or change anytime via **Menu → Password** (stored as Argon2id hash in `~/.config/taildesk/auth.json`, mode `0600`).
 
-### 1. Allow non-root `/dev/uinput` access
-
-Uses `uaccess` instead of the `input` group so processes cannot sniff `/dev/input/event*`:
-
-```bash
-sudo cp deploy/99-taildesk-uinput.rules /etc/udev/rules.d/
-sudo modprobe uinput
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-### 2. Build
+## Useful Commands
 
 ```bash
-cargo build --release
+systemctl --user status taildesk.service       # check status
+journalctl --user -u taildesk.service -f       # view logs (set RUST_LOG=taildesk=debug for verbose)
+taildesk-setup                                 # reconfigure Tailscale serve / password
 ```
 
-### 3. Expose over Tailscale and run
+## License
 
-```bash
-tailscale serve --bg --https=7443 http://127.0.0.1:7443
-
-# If using ufw, allow WebRTC UDP on tailscale0
-sudo ufw allow in on tailscale0 to any proto udp
-
-TAILDESK_ALLOW_USER="you@example.com" ./target/release/taildesk
-```
-
-Open `https://<hostname>.<tailnet>.ts.net:7443` in a browser on your tailnet.
-
-Set `RUST_LOG=taildesk=debug` for input/UDP diagnostics.
-
-### 4. Optional: `systemd --user` service
-
-Edit `TAILDESK_ALLOW_USER` (and `DISPLAY`/`XAUTHORITY` if needed) in `deploy/taildesk.service`, then:
-
-```bash
-install -Dm755 target/release/taildesk ~/.local/bin/taildesk
-install -Dm644 deploy/taildesk.service ~/.config/systemd/user/taildesk.service
-systemctl --user daemon-reload
-systemctl --user enable --now taildesk.service
-```
+Apache-2.0 — see [LICENSE](LICENSE).
