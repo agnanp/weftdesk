@@ -35,6 +35,6 @@ echo "Downloading $DEB_URL..."
 curl -fsSL "$DEB_URL" -o "$TMP_DEB"
 
 echo "Installing weftdesk package (sudo required)..."
-sudo apt-get install -y "$TMP_DEB"
+sudo apt-get install -y --reinstall "$TMP_DEB"
 
 exec weftdesk-setup
