@@ -1,6 +1,6 @@
 # TailDesk
 
-Clean-room Apache-2.0 remote desktop host for Linux (X11) over Tailscale and WebRTC (`str0m`, OpenH264, `x11rb`, `uinput`) with an embedded PWA viewer for desktop and Android.
+Remote desktop host for Linux (X11) over Tailscale and WebRTC (`str0m`, OpenH264, `x11rb`, `uinput`) with an embedded PWA viewer for desktop and Android.
 
 ## Requirements
 
@@ -51,7 +51,3 @@ systemctl --user status taildesk.service       # check status
 journalctl --user -u taildesk.service -f       # view logs (set RUST_LOG=taildesk=debug for verbose)
 taildesk-setup                                 # reconfigure Tailscale serve / password
 ```
-
-## License
-
-Apache-2.0 — see [LICENSE](LICENSE).
