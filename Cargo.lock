@@ -1688,6 +1688,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "x11rb",
+ "zeroize",
 ]
 
 [[package]]

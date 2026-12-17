@@ -13,6 +13,7 @@ use argon2::{
 use axum::http::{HeaderMap, header};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 const COOKIE_NAME: &str = "weftdesk_session";
 const MAX_SESSIONS: usize = 8;
@@ -32,7 +33,7 @@ struct Credentials {
 pub struct PasswordAuth {
     creds: Mutex<Credentials>,
     config_path: Option<PathBuf>,
-    sessions: Mutex<VecDeque<String>>,
+    sessions: Mutex<VecDeque<Zeroizing<String>>>,
 }
 
 impl PasswordAuth {
@@ -49,6 +50,7 @@ impl PasswordAuth {
         let Some(password) = std::env::var("WEFTDESK_PASSWORD")
             .ok()
             .filter(|p| !p.is_empty())
+            .map(Zeroizing::new)
         else {
             return Ok(None);
         };
@@ -118,7 +120,7 @@ impl PasswordAuth {
         &self,
         new_username: Option<&str>,
         new_password: &str,
-    ) -> Result<String> {
+    ) -> Result<Zeroizing<String>> {
         if new_password.len() < MIN_PASSWORD_LEN {
             bail!("password must be at least {MIN_PASSWORD_LEN} characters");
         }
@@ -136,7 +138,7 @@ impl PasswordAuth {
         if let Some(path) = &self.config_path {
             save_credentials(path, &updated)?;
         }
-        let token = generate_token()?;
+        let token = Zeroizing::new(generate_token()?);
         *self.creds.lock().unwrap_or_else(PoisonError::into_inner) = updated;
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.clear();
@@ -144,8 +146,8 @@ impl PasswordAuth {
         Ok(token)
     }
 
-    pub fn issue_session(&self) -> Result<String> {
-        let token = generate_token()?;
+    pub fn issue_session(&self) -> Result<Zeroizing<String>> {
+        let token = Zeroizing::new(generate_token()?);
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         if sessions.len() >= MAX_SESSIONS {
             sessions.pop_front();
@@ -297,8 +299,8 @@ mod tests {
         assert!(!a.is_default_password());
         assert!(a.verify_credentials("newuser", "newpass123"));
         assert!(!a.verify_credentials("alice", "change-me"));
-        assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={old_tok}"))));
-        assert!(a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={new_tok}"))));
+        assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={}", old_tok.as_str()))));
+        assert!(a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={}", new_tok.as_str()))));
         let stored = a.creds.lock().unwrap().password_hash.clone();
         assert!(stored.starts_with("$argon2id$"), "must store Argon2id hash");
     }
@@ -308,7 +310,7 @@ mod tests {
         let a = auth();
         let tok = a.issue_session().unwrap();
         assert_eq!(tok.len(), 64);
-        let headers = with_cookie(&format!("other=1; {COOKIE_NAME}={tok}"));
+        let headers = with_cookie(&format!("other=1; {COOKIE_NAME}={}", tok.as_str()));
         assert!(a.is_authenticated(&headers));
         assert!(!a.is_authenticated(&with_cookie("weftdesk_session=bad")));
         a.revoke(&headers);
@@ -322,14 +324,14 @@ mod tests {
         for _ in 0..MAX_SESSIONS {
             a.issue_session().unwrap();
         }
-        assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={first}"))));
+        assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={}", first.as_str()))));
     }
 
     #[test]
     fn skips_malformed_cookie_segments() {
         let a = auth();
         let tok = a.issue_session().unwrap();
-        let headers = with_cookie(&format!("broken; ; {COOKIE_NAME}={tok}"));
+        let headers = with_cookie(&format!("broken; ; {COOKIE_NAME}={}", tok.as_str()));
         assert!(a.is_authenticated(&headers));
     }
 

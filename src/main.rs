@@ -15,7 +15,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use axum::{
     Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode, header},
     response::Html,
     routing::{get, post},
@@ -24,6 +24,7 @@ use serde::Deserialize;
 use tokio::task::AbortHandle;
 use tracing::{error, info, level_filters::LevelFilter};
 use tracing_subscriber::EnvFilter;
+use zeroize::Zeroize;
 
 use crate::auth::PasswordAuth;
 
@@ -114,6 +115,7 @@ async fn main() -> Result<()> {
         .route("/login", post(handle_login))
         .route("/logout", post(handle_logout))
         .route("/offer", post(handle_offer))
+        .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state);
 
     let addr: SocketAddr = LISTEN_ADDR.parse()?;
@@ -177,6 +179,12 @@ struct LoginRequest {
     password: String,
 }
 
+impl Drop for LoginRequest {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangePasswordRequest {
@@ -184,6 +192,13 @@ struct ChangePasswordRequest {
     #[serde(default)]
     new_username: Option<String>,
     new_password: String,
+}
+
+impl Drop for ChangePasswordRequest {
+    fn drop(&mut self) {
+        self.current_password.zeroize();
+        self.new_password.zeroize();
+    }
 }
 
 async fn handle_auth_status(

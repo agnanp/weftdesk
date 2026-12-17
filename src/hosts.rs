@@ -50,11 +50,16 @@ struct PeerNode {
 }
 
 pub async fn discover() -> Result<Vec<HostEntry>> {
-    let out = tokio::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()
-        .await
-        .context("failed to execute `tailscale status --json`")?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new("tailscale")
+            .args(["status", "--json"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("`tailscale status --json` timed out")?
+    .context("failed to execute `tailscale status --json`")?;
     if !out.status.success() {
         bail!(
             "`tailscale status --json` failed: {}",
@@ -65,16 +70,20 @@ pub async fn discover() -> Result<Vec<HostEntry>> {
     let mut hosts = parse_tailscale_status(&out.stdout)?;
     probe_weftdesk_peers(&mut hosts).await;
     let known_path = auth::config_path("known_hosts.json");
-    let mut known = known_path
-        .as_deref()
-        .map(load_known_hosts)
-        .unwrap_or_default();
+    let mut known = match known_path.clone() {
+        Some(path) => tokio::task::spawn_blocking(move || load_known_hosts(&path))
+            .await
+            .unwrap_or_default(),
+        None => HashSet::new(),
+    };
     let changed = apply_known_hosts(&mut hosts, &mut known);
-    if changed
-        && let Some(path) = known_path.as_deref()
-        && let Err(e) = save_known_hosts(path, &known)
-    {
-        warn!("failed to save known hosts: {e:#}");
+    if changed && let Some(path) = known_path {
+        let to_save = known;
+        if let Ok(Err(e)) =
+            tokio::task::spawn_blocking(move || save_known_hosts(&path, &to_save)).await
+        {
+            warn!("failed to save known hosts: {e:#}");
+        }
     }
     sort_hosts(&mut hosts);
     Ok(hosts)
@@ -131,7 +140,8 @@ fn parse_tailscale_status(json: &[u8]) -> Result<Vec<HostEntry>> {
     let status: TailscaleStatus =
         serde_json::from_slice(json).context("invalid JSON from `tailscale status --json`")?;
 
-    let mut hosts = Vec::with_capacity(status.peers.len() + usize::from(status.self_node.is_some()));
+    let mut hosts =
+        Vec::with_capacity(status.peers.len() + usize::from(status.self_node.is_some()));
 
     if let Some(node) = status.self_node {
         hosts.push(node_to_entry(node, true));
