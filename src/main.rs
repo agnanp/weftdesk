@@ -32,6 +32,8 @@ const HOSTS_HTML: &str = include_str!("../web/hosts.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
 const SERVICE_WORKER_JS: &str = include_str!("../web/sw.js");
 const ICON_SVG: &str = include_str!("../web/icon.svg");
+const ICON_192_PNG: &[u8] = include_bytes!("../web/icon-192.png");
+const ICON_512_PNG: &[u8] = include_bytes!("../web/icon-512.png");
 const LISTEN_ADDR: &str = "127.0.0.1:7443";
 
 struct AppState {
@@ -83,13 +85,30 @@ async fn main() -> Result<()> {
         .route("/api/hosts", get(handle_hosts))
         .route(
             "/manifest.webmanifest",
-            get(serve_static("application/manifest+json", MANIFEST_JSON)),
+            get(serve_static(
+                "application/manifest+json",
+                MANIFEST_JSON.as_bytes(),
+            )),
         )
         .route(
             "/sw.js",
-            get(serve_static("application/javascript", SERVICE_WORKER_JS)),
+            get(serve_static(
+                "application/javascript",
+                SERVICE_WORKER_JS.as_bytes(),
+            )),
         )
-        .route("/icon.svg", get(serve_static("image/svg+xml", ICON_SVG)))
+        .route(
+            "/icon.svg",
+            get(serve_static("image/svg+xml", ICON_SVG.as_bytes())),
+        )
+        .route(
+            "/icon-192.png",
+            get(serve_static("image/png", ICON_192_PNG)),
+        )
+        .route(
+            "/icon-512.png",
+            get(serve_static("image/png", ICON_512_PNG)),
+        )
         .route("/auth/status", get(handle_auth_status))
         .route("/auth/password", post(handle_change_password))
         .route("/login", post(handle_login))
@@ -137,11 +156,11 @@ async fn handle_hosts(
     Ok(([(header::CONTENT_TYPE, "application/json")], body))
 }
 
-type StaticResponse = Result<([(header::HeaderName, &'static str); 1], &'static str), StatusCode>;
+type StaticResponse = Result<([(header::HeaderName, &'static str); 1], &'static [u8]), StatusCode>;
 
 fn serve_static(
     content_type: &'static str,
-    body: &'static str,
+    body: &'static [u8],
 ) -> impl Fn(State<Arc<AppState>>, HeaderMap) -> std::future::Ready<StaticResponse> + Clone {
     move |State(state): State<Arc<AppState>>, headers: HeaderMap| {
         std::future::ready(
