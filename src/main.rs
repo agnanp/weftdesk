@@ -3,6 +3,7 @@
 mod auth;
 mod capture;
 mod encoder;
+mod hosts;
 mod input;
 mod pipeline;
 mod rtc_session;
@@ -27,6 +28,7 @@ use tracing_subscriber::EnvFilter;
 use crate::auth::PasswordAuth;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+const HOSTS_HTML: &str = include_str!("../web/hosts.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
 const SERVICE_WORKER_JS: &str = include_str!("../web/sw.js");
 const ICON_SVG: &str = include_str!("../web/icon.svg");
@@ -77,6 +79,8 @@ async fn main() -> Result<()> {
 
     let app = Router::new()
         .route("/", get(serve_ui))
+        .route("/hosts", get(serve_hosts_ui))
+        .route("/api/hosts", get(handle_hosts))
         .route(
             "/manifest.webmanifest",
             get(serve_static("application/manifest+json", MANIFEST_JSON)),
@@ -105,6 +109,32 @@ async fn serve_ui(
 ) -> Result<Html<&'static str>, StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     Ok(Html(INDEX_HTML))
+}
+
+async fn serve_hosts_ui(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Html<&'static str>, StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    Ok(Html(HOSTS_HTML))
+}
+
+async fn handle_hosts(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<([(header::HeaderName, &'static str); 1], String), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    if let Some(auth) = &state.password_auth
+        && !auth.is_authenticated(&headers)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let list = hosts::discover().await.map_err(|e| {
+        error!("failed to discover tailscale hosts: {e:#}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let body = serde_json::to_string(&list).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
 }
 
 type StaticResponse = Result<([(header::HeaderName, &'static str); 1], &'static str), StatusCode>;
@@ -173,6 +203,9 @@ async fn handle_change_password(
 
     let req: ChangePasswordRequest =
         serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if req.new_password.len() < auth::MIN_PASSWORD_LEN {
+        return Err(StatusCode::BAD_REQUEST);
+    }
 
     let state_bg = Arc::clone(&state);
     let outcome = tokio::task::spawn_blocking(move || {
@@ -185,7 +218,7 @@ async fn handle_change_password(
         auth.update_credentials(req.new_username.as_deref(), &req.new_password)
             .map_err(|e| {
                 error!("failed to update credentials: {e:#}");
-                StatusCode::BAD_REQUEST
+                StatusCode::INTERNAL_SERVER_ERROR
             })
     })
     .await

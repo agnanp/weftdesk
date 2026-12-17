@@ -16,7 +16,7 @@ use subtle::ConstantTimeEq;
 
 const COOKIE_NAME: &str = "taildesk_session";
 const MAX_SESSIONS: usize = 8;
-const MIN_PASSWORD_LEN: usize = 4;
+pub const MIN_PASSWORD_LEN: usize = 4;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,17 +39,11 @@ impl PasswordAuth {
     /// Loads credentials from `~/.config/taildesk/auth.json` if present,
     /// otherwise hashes `TAILDESK_PASSWORD` from the environment.
     pub fn load(default_user: &str) -> Result<Option<Self>> {
-        let config_path = default_config_path();
+        let config_path = config_path("auth.json");
         if let Some(path) = &config_path
-            && let Ok(raw) = fs::read_to_string(path)
-            && let Ok(creds) = serde_json::from_str::<Credentials>(&raw)
-            && PasswordHash::new(&creds.password_hash).is_ok()
+            && path.exists()
         {
-            return Ok(Some(Self {
-                creds: Mutex::new(creds),
-                config_path,
-                sessions: Mutex::new(VecDeque::new()),
-            }));
+            return Self::load_from_path(path.clone()).map(Some);
         }
 
         let Some(password) = std::env::var("TAILDESK_PASSWORD")
@@ -73,6 +67,20 @@ impl PasswordAuth {
             config_path,
             sessions: Mutex::new(VecDeque::new()),
         }))
+    }
+
+    fn load_from_path(path: PathBuf) -> Result<Self> {
+        let raw = fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let creds: Credentials = serde_json::from_str(&raw)
+            .with_context(|| format!("invalid JSON in {}", path.display()))?;
+        PasswordHash::new(&creds.password_hash)
+            .map_err(|e| anyhow::anyhow!("invalid password hash in {}: {e}", path.display()))?;
+        Ok(Self {
+            creds: Mutex::new(creds),
+            config_path: Some(path),
+            sessions: Mutex::new(VecDeque::new()),
+        })
     }
 
     pub fn is_default_password(&self) -> bool {
@@ -115,19 +123,21 @@ impl PasswordAuth {
             bail!("password must be at least {MIN_PASSWORD_LEN} characters");
         }
         let password_hash = hash_password(new_password)?;
-        let updated = {
-            let mut creds = self.creds.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(u) = new_username.map(str::trim).filter(|u| !u.is_empty()) {
-                creds.username = u.to_string();
-            }
-            creds.password_hash = password_hash;
-            creds.is_default = false;
-            creds.clone()
-        };
+        let mut updated = self
+            .creds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(u) = new_username.map(str::trim).filter(|u| !u.is_empty()) {
+            updated.username = u.to_string();
+        }
+        updated.password_hash = password_hash;
+        updated.is_default = false;
         if let Some(path) = &self.config_path {
             save_credentials(path, &updated)?;
         }
         let token = generate_token()?;
+        *self.creds.lock().unwrap_or_else(PoisonError::into_inner) = updated;
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.clear();
         sessions.push_back(token.clone());
@@ -191,11 +201,11 @@ fn verify_hash(password: &str, phc: &str) -> bool {
         .is_ok()
 }
 
-fn default_config_path() -> Option<PathBuf> {
+pub fn config_path(filename: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("taildesk").join("auth.json"))
+    Some(base.join("taildesk").join(filename))
 }
 
 fn save_credentials(path: &Path, creds: &Credentials) -> Result<()> {
@@ -237,7 +247,9 @@ fn generate_token() -> Result<String> {
 fn extract_cookie(headers: &HeaderMap) -> Option<&str> {
     let cookie_header = headers.get(header::COOKIE)?.to_str().ok()?;
     for part in cookie_header.split(';') {
-        let (name, value) = part.trim().split_once('=')?;
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
         if name == COOKIE_NAME && !value.is_empty() {
             return Some(value);
         }
@@ -311,5 +323,33 @@ mod tests {
             a.issue_session().unwrap();
         }
         assert!(!a.is_authenticated(&with_cookie(&format!("{COOKIE_NAME}={first}"))));
+    }
+
+    #[test]
+    fn skips_malformed_cookie_segments() {
+        let a = auth();
+        let tok = a.issue_session().unwrap();
+        let headers = with_cookie(&format!("broken; ; {COOKIE_NAME}={tok}"));
+        assert!(a.is_authenticated(&headers));
+    }
+
+    #[test]
+    fn saves_reloads_and_rejects_corrupt_auth_file() {
+        let dir = std::env::temp_dir().join(format!("taildesk-auth-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("auth.json");
+
+        let mut a = auth();
+        a.config_path = Some(path.clone());
+        a.update_credentials(Some("bob"), "secret123").unwrap();
+
+        let reloaded = PasswordAuth::load_from_path(path.clone()).unwrap();
+        assert!(reloaded.verify_credentials("bob", "secret123"));
+        assert!(!reloaded.is_default_password());
+
+        fs::write(&path, "{broken json").unwrap();
+        assert!(PasswordAuth::load_from_path(path).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

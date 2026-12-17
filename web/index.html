@@ -86,7 +86,7 @@
     }
     .hud-actions[hidden] { display: none; }
 
-    .hud button, .keybar button {
+    .hud button, .hud .hud-link, .keybar button {
       min-width: var(--btn-size);
       height: var(--btn-size);
       padding: 0 10px;
@@ -94,6 +94,7 @@
       border-radius: 999px;
       background: transparent;
       color: var(--text);
+      text-decoration: none;
       font: 500 0.8125rem/1 system-ui, -apple-system, sans-serif;
       display: inline-flex;
       align-items: center;
@@ -104,13 +105,13 @@
       flex-shrink: 0;
       transition: background 120ms ease, color 120ms ease;
     }
-    .hud button:hover, .keybar button:hover { background: rgba(255, 255, 255, 0.1); }
-    .hud button:active, .keybar button:active { background: rgba(255, 255, 255, 0.18); }
+    .hud button:hover, .hud .hud-link:hover, .keybar button:hover { background: rgba(255, 255, 255, 0.1); }
+    .hud button:active, .hud .hud-link:active, .keybar button:active { background: rgba(255, 255, 255, 0.18); }
     .hud button[aria-pressed="true"], .keybar button[aria-pressed="true"] {
       background: rgba(56, 189, 248, 0.24);
       color: var(--accent);
     }
-    .hud button:focus-visible, .keybar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hud button:focus-visible, .hud .hud-link:focus-visible, .keybar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     .stats {
       font: 500 0.75rem/1 ui-monospace, SFMono-Regular, monospace;
@@ -322,6 +323,7 @@
       <button id="btn-rclick" type="button" aria-pressed="false" aria-label="Right-click mode" title="Right-click next tap">R-Click</button>
       <button id="btn-fs" type="button" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
       <button id="btn-reconnect" type="button" aria-label="Reconnect" title="Reconnect">↻</button>
+      <a class="hud-link" href="/hosts" aria-label="Switch host" title="Switch host">Hosts</a>
       <button id="btn-passwd" type="button" aria-label="Change password" title="Change password" hidden>Password</button>
       <button id="btn-logout" type="button" aria-label="Log out" title="Log out" hidden>Logout</button>
     </div>
@@ -1025,6 +1027,11 @@
         if (!resp.ok) {
           loginErr.textContent = resp.status === 401 ? "Invalid username or password" : `Login failed (${resp.status})`;
           loginPass.focus();
+          return;
+        }
+        const next = new URLSearchParams(location.search).get("next");
+        if (next && next.startsWith("/") && !next.startsWith("//")) {
+          location.replace(next);
           return;
         }
         loginView.hidden = true;
