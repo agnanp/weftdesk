@@ -99,14 +99,15 @@ if [[ -n "$AUTH_PASS" ]]; then
   AUTH_USER="${AUTH_USER:-$USER}" AUTH_PASS="$AUTH_PASS" SERVICE_FILE="$SERVICE_FILE" python3 -c '
 import os
 def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
+def env_line(k, v): return "Environment=\"" + k + "=" + esc(v) + "\"\n"
 with open(os.environ["SERVICE_FILE"], "r+") as f:
     lines = [l for l in f if not l.startswith(("#Environment=WEFTDESK_USERNAME=", "#Environment=WEFTDESK_PASSWORD=", "Environment=WEFTDESK_USERNAME=", "Environment=WEFTDESK_PASSWORD="))]
     out = []
     for l in lines:
         out.append(l)
         if l.startswith("Environment=WEFTDESK_ALLOW_USER="):
-            out.append(f"Environment=\"WEFTDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
-            out.append(f"Environment=\"WEFTDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+            out.append(env_line("WEFTDESK_USERNAME", os.environ["AUTH_USER"]))
+            out.append(env_line("WEFTDESK_PASSWORD", os.environ["AUTH_PASS"]))
     f.seek(0)
     f.writelines(out)
     f.truncate()

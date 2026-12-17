@@ -57,15 +57,16 @@ OVERRIDE_FILE="$OVERRIDE_FILE" \
 python3 -c '
 import os
 def esc(s): return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")
+def env_line(k, v): return "Environment=\"" + k + "=" + esc(v) + "\"\n"
 lines = [
     "[Service]\n",
-    f"Environment=\"WEFTDESK_ALLOW_USER={esc(os.environ[\"ALLOW_USER\"])}\"\n",
-    f"Environment=\"DISPLAY={esc(os.environ[\"DISP\"])}\"\n",
-    f"Environment=\"XAUTHORITY={esc(os.environ[\"XAUTH\"])}\"\n",
+    env_line("WEFTDESK_ALLOW_USER", os.environ["ALLOW_USER"]),
+    env_line("DISPLAY", os.environ["DISP"]),
+    env_line("XAUTHORITY", os.environ["XAUTH"]),
 ]
 if os.environ["AUTH_PASS"]:
-    lines.append(f"Environment=\"WEFTDESK_USERNAME={esc(os.environ[\"AUTH_USER\"])}\"\n")
-    lines.append(f"Environment=\"WEFTDESK_PASSWORD={esc(os.environ[\"AUTH_PASS\"])}\"\n")
+    lines.append(env_line("WEFTDESK_USERNAME", os.environ["AUTH_USER"]))
+    lines.append(env_line("WEFTDESK_PASSWORD", os.environ["AUTH_PASS"]))
 with open(os.environ["OVERRIDE_FILE"], "w") as f:
     f.writelines(lines)
 '
