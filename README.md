@@ -58,3 +58,33 @@ systemctl --user status weftdesk.service       # check status
 journalctl --user -u weftdesk.service -f       # view logs (set RUST_LOG=weftdesk=debug for verbose)
 weftdesk-setup                                 # reconfigure Tailscale serve / password
 ```
+
+
+---
+
+## System Overview
+
+Weftdesk is a single-binary Linux remote desktop and file-transfer host running behind `tailscale serve` on `127.0.0.1:7443`, serving an embedded vanilla HTML/JS/CSS PWA for desktop and mobile browsers.
+
+## Subdirectories & System Boundaries
+
+- `src`: [./src/README.md](./src/README.md) — Rust host service (`axum` HTTP/1.1 server, Tailscale + Argon2id auth, DRM/X11 capture, OpenH264 encoding, `str0m` WebRTC + `/dev/uinput`, Tailscale host discovery, and `$HOME`-confined file transfer/management).
+- `web`: [./web/README.md](./web/README.md) — Embedded vanilla HTML/JS/CSS PWA (`/`, `/hosts`, `/files`, `manifest.webmanifest`, `sw.js`).
+- `deploy`: [./deploy/README.md](./deploy/README.md) — `.deb` packaging, curl installer, `weftdesk-setup`, systemd user unit, and `/dev/uinput` udev rules.
+
+## Global Invariants
+
+- `#![forbid(unsafe_code)]` is enforced across the entire Rust crate (`src/main.rs`).
+- All HTTP routes fail closed on `Tailscale-User-Login == WEFTDESK_ALLOW_USER`; all mutating routes require `Sec-Fetch-Site: same-origin`; protected APIs require a valid `weftdesk_session` cookie when password auth is enabled.
+- File APIs are confined to canonical `$HOME`, deny `~/.config/weftdesk`, `~/.cache/weftdesk`, `~/.ssh`, `~/.gnupg` (and `auth::config_path` parent), block destructive operations on `$HOME` or denied ancestors, and operate independently of the single-viewer WebRTC session.
+- `web/sw.js` registers no `fetch` handler so WebRTC signaling and file transfers bypass the service worker.
+
+## Global Side Effects
+
+- Binds `127.0.0.1:7443` (proxied via `tailscale serve`), binds a UDP socket on the Tailscale IPv4 address for WebRTC, and invokes `tailscale ip -4` / `tailscale status --json`.
+- Opens kernel DRM/KMS or X11 display and `/dev/uinput` for screen capture and virtual input injection.
+- Reads and writes `auth.json` (mode `0600`) and `known_hosts.json` under `~/.config/weftdesk`, stages resumable uploads under `~/.cache/weftdesk/uploads` (mode `0700`), and mutates user files under `$HOME` on explicit `/api/files/*` requests.
+
+## System Verification
+
+- Run: `cargo test`
