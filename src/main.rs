@@ -3,6 +3,7 @@
 mod auth;
 mod capture;
 mod encoder;
+mod files;
 mod hosts;
 mod input;
 mod pipeline;
@@ -14,11 +15,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use axum::{
-    Router,
-    extract::{DefaultBodyLimit, State},
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode, header},
-    response::Html,
-    routing::{get, post},
+    response::{Html, IntoResponse, Response},
+    routing::{get, patch, post},
 };
 use serde::Deserialize;
 use tokio::task::AbortHandle;
@@ -30,6 +32,7 @@ use crate::auth::PasswordAuth;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const HOSTS_HTML: &str = include_str!("../web/hosts.html");
+const FILES_HTML: &str = include_str!("../web/files.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
 const SERVICE_WORKER_JS: &str = include_str!("../web/sw.js");
 const ICON_SVG: &str = include_str!("../web/icon.svg");
@@ -41,6 +44,7 @@ struct AppState {
     tailscale_ip: IpAddr,
     allowed_user: String,
     password_auth: Option<PasswordAuth>,
+    files: files::FileService,
     /// One viewer at a time: a new offer (e.g. a page refresh) replaces the running session.
     session: Mutex<Option<AbortHandle>>,
 }
@@ -73,17 +77,40 @@ async fn main() -> Result<()> {
         "Starting weftdesk host on {LISTEN_ADDR}"
     );
 
+    let file_service = files::FileService::from_env()?;
+    file_service.sweep_stale_uploads().await;
+
     let state = Arc::new(AppState {
         tailscale_ip,
         allowed_user,
         password_auth,
+        files: file_service,
         session: Mutex::new(None),
     });
+
+    let upload_chunk_router = Router::new()
+        .route("/api/files/uploads/{id}", patch(handle_files_patch_upload))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024));
 
     let app = Router::new()
         .route("/", get(serve_ui))
         .route("/hosts", get(serve_hosts_ui))
+        .route("/files", get(serve_files_ui))
         .route("/api/hosts", get(handle_hosts))
+        .route("/api/files/list", get(handle_files_list))
+        .route("/api/files/search", get(handle_files_search))
+        .route(
+            "/api/files/download",
+            get(handle_files_download).head(handle_files_head),
+        )
+        .route("/api/files/uploads", post(handle_files_init_upload))
+        .route(
+            "/api/files/uploads/{id}",
+            get(handle_files_upload_status).delete(handle_files_delete_upload),
+        )
+        .route("/api/files/mkdir", post(handle_files_mkdir))
+        .route("/api/files/rename", post(handle_files_rename))
+        .route("/api/files/delete", post(handle_files_delete))
         .route(
             "/manifest.webmanifest",
             get(serve_static(
@@ -116,6 +143,7 @@ async fn main() -> Result<()> {
         .route("/logout", post(handle_logout))
         .route("/offer", post(handle_offer))
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .merge(upload_chunk_router)
         .with_state(state);
 
     let addr: SocketAddr = LISTEN_ADDR.parse()?;
@@ -138,6 +166,234 @@ async fn serve_hosts_ui(
 ) -> Result<([(header::HeaderName, &'static str); 1], Html<&'static str>), StatusCode> {
     verify_tailscale_user(&state.allowed_user, &headers)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Html(HOSTS_HTML)))
+}
+
+async fn serve_files_ui(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<([(header::HeaderName, &'static str); 1], Html<&'static str>), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, &headers)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Html(FILES_HTML)))
+}
+
+fn require_file_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+    mutate: bool,
+) -> Result<(), StatusCode> {
+    verify_tailscale_user(&state.allowed_user, headers)?;
+    if mutate {
+        verify_same_origin(headers)?;
+    }
+    if let Some(auth) = &state.password_auth
+        && !auth.is_authenticated(headers)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    include_hidden: bool,
+}
+
+async fn handle_files_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<PathQuery>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, false) {
+        return s.into_response();
+    }
+    match state.files.list_dir(&query.path).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_search(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<SearchQuery>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, false) {
+        return s.into_response();
+    }
+    match state
+        .files
+        .search_dir(&query.path, &query.q, query.include_hidden)
+        .await
+    {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_download(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<PathQuery>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, false) {
+        return s.into_response();
+    }
+    match state
+        .files
+        .download_file(&query.path, &headers, false)
+        .await
+    {
+        Ok(res) => res,
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_head(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<PathQuery>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, false) {
+        return s.into_response();
+    }
+    match state.files.download_file(&query.path, &headers, true).await {
+        Ok(res) => res,
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_init_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<files::InitUploadRequest>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    match state.files.init_upload(req).await {
+        Ok((status, res)) => (status, Json(res)).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_upload_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, false) {
+        return s.into_response();
+    }
+    let id = match files::UploadId::parse(&id) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match state.files.get_upload_status(&id).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_patch_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    let id = match files::UploadId::parse(&id) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(offset) = headers
+        .get("Upload-Offset")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            r#"{"error":"missing_upload_offset"}"#,
+        )
+            .into_response();
+    };
+    match state.files.patch_upload_chunk(&id, offset, body).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_delete_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    let id = match files::UploadId::parse(&id) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match state.files.delete_upload(&id).await {
+        Ok(status) => status.into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_mkdir(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<files::MkdirRequest>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    match state.files.mkdir(req).await {
+        Ok(status) => status.into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_rename(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<files::RenameRequest>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    match state.files.rename_entry(req).await {
+        Ok(status) => status.into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn handle_files_delete(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<files::DeleteRequest>,
+) -> Response {
+    if let Err(s) = require_file_auth(&state, &headers, true) {
+        return s.into_response();
+    }
+    match state.files.delete_entry(req).await {
+        Ok(status) => status.into_response(),
+        Err(e) => e.into_response(),
+    }
 }
 
 async fn handle_hosts(
@@ -165,15 +421,17 @@ fn serve_static(
     body: &'static [u8],
 ) -> impl Fn(State<Arc<AppState>>, HeaderMap) -> std::future::Ready<StaticResponse> + Clone {
     move |State(state): State<Arc<AppState>>, headers: HeaderMap| {
-        std::future::ready(verify_tailscale_user(&state.allowed_user, &headers).map(|()| {
-            (
-                [
-                    (header::CONTENT_TYPE, content_type),
-                    (header::CACHE_CONTROL, "no-cache"),
-                ],
-                body,
-            )
-        }))
+        std::future::ready(
+            verify_tailscale_user(&state.allowed_user, &headers).map(|()| {
+                (
+                    [
+                        (header::CONTENT_TYPE, content_type),
+                        (header::CACHE_CONTROL, "no-cache"),
+                    ],
+                    body,
+                )
+            }),
+        )
     }
 }
 

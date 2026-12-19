@@ -1,6 +1,6 @@
 [package]
 name = "weftdesk"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.87"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ description = "Clean-room Apache-2.0 remote desktop host over Tailscale and WebR
 [dependencies]
 anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] } # MIT / Apache-2.0 — Argon2id password hashing
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] } # MIT — local signaling HTTP server
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] } # MIT — local signaling & file HTTP server
 evdev = "0.13"               # MIT / Apache-2.0 — Linux uinput virtual devices
 getrandom = "0.4"            # MIT / Apache-2.0 — OS CSPRNG for session tokens
 libdrmtap = "0.6"            # MIT — kernel DRM/KMS screen capture (Wayland, X11, login screen)
@@ -18,7 +18,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 str0m = "0.26"               # MIT / Apache-2.0 — Sans-IO WebRTC engine
 subtle = "2"                 # BSD-3-Clause — constant-time credential comparison
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "fs", "io-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] } # MIT — ReaderStream for streaming downloads
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 x11rb = { version = "0.13", features = ["xfixes"] } # MIT / Apache-2.0 — pure-Rust X11 screen capture

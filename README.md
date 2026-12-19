@@ -30,7 +30,7 @@ sudo apt update
 sudo apt install -y build-essential cmake pkg-config nasm libstdc++-12-dev libdrm-dev libegl-dev libgles-dev libseccomp-dev libcap-dev
 
 ./deploy/build-deb.sh
-sudo apt install ./dist/weftdesk_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./dist/weftdesk_0.2.0_$(dpkg --print-architecture).deb
 weftdesk-setup
 ```
 
@@ -49,6 +49,7 @@ weftdesk-setup
    - **Keyboard & Keys:** tap `⌨` for Android keyboard + special keys (`Ctrl`, `Alt`, `Super`, `Esc`, `Tab`, arrows), or **Paste** to type from clipboard.
 3. **Password:** set during setup or change anytime via **Menu → Password** (stored as Argon2id hash in `~/.config/weftdesk/auth.json`, mode `0600`).
 4. **Multiple hosts:** open **Menu → Hosts** (or `https://<host>.<tailnet>.ts.net:7443/hosts`) to auto-discover Weftdesk hosts on your tailnet, including previously seen offline hosts.
+5. **File transfer:** open **Menu → Files** (or `https://<host>.<tailnet>.ts.net:7443/files`) to browse/search `$HOME`, download multi-GB files with native browser resume, upload multi-GB files with resumable chunked transfers, and create, rename, or delete folders.
 
 ## Useful Commands
 
